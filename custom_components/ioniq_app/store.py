@@ -64,6 +64,8 @@ DEFAULTS = {
     },
     "places": [],
     "tomtom_key": "",
+    "fuel_key": "",
+    "fuel": {"radius_km": 15, "follow": True},
 }
 
 SCHEMA = """
@@ -152,7 +154,11 @@ LIMITS = {
     ("leasing", "over_ct"): (0, 100), ("leasing", "under_ct"): (0, 100), ("leasing", "tolerance_km"): (0, 20000),
     ("leasing", "under_max_km"): (0, 100000),
     ("notify", "low_soc"): (0, 60), ("notify", "stale_hours"): (0, 240),
+    ("fuel", "radius_km"): (1, 25),
 }
+
+
+KEYS = {"tomtom_key": "TomTom", "fuel_key": "Tankerkönig"}  # stehen nie in einer Antwort
 
 
 class Invalid(ValueError):
@@ -237,9 +243,9 @@ def validate(patch):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 300:
                 raise Invalid("tariff_default_ct: Preis fehlt")
             out[key] = float(value)
-        elif key == "tomtom_key":
+        elif key in KEYS:
             if not isinstance(value, str) or len(value) > 120 or not all(c.isalnum() or c in "-_" for c in value):
-                raise Invalid("TomTom-Schlüssel: nur Buchstaben und Ziffern")
+                raise Invalid(f"{KEYS[key]}-Schlüssel: nur Buchstaben, Ziffern und Striche")
             out[key] = value
     return out
 

@@ -5,6 +5,7 @@ import datetime as dt
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 
 from .entity import IoniqEntity
+from .fuel import KINDS
 
 M, T = SensorStateClass.MEASUREMENT, SensorStateClass.TOTAL
 
@@ -52,7 +53,9 @@ SENSORS = (
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities(IoniqSensor(entry.runtime_data, entry.entry_id, *row) for row in SENSORS)
+    hub = entry.runtime_data
+    async_add_entities([*(IoniqSensor(hub, entry.entry_id, *row) for row in SENSORS), *(PriceSensor(hub, entry.entry_id, k, n) for k, n in KINDS.items()),
+                        StationSensor(hub, entry.entry_id)])
 
 
 class IoniqSensor(IoniqEntity, SensorEntity):
@@ -67,3 +70,32 @@ class IoniqSensor(IoniqEntity, SensorEntity):
     @property
     def native_value(self):
         return self._value(self.hub)
+
+
+class PriceSensor(IoniqSensor):
+    """Günstigster Preis einer Sorte im Umkreis."""
+
+    _unrecorded_attributes = frozenset({"address", "km", "lat", "lon"})
+
+    def __init__(self, hub, entry_id, kind, name):
+        super().__init__(hub, entry_id, f"fuel_{kind}", f"{name} am günstigsten", lambda h: (h.fuel.cheapest(kind) or {}).get(kind), "€/L", None, M, "mdi:gas-station", 3)
+        self.kind = kind
+
+    @property
+    def extra_state_attributes(self):
+        s = self.hub.fuel.cheapest(self.kind)
+        return {"station": s["name"], "address": ", ".join(x for x in (s["street"], s["place"]) if x), "km": s["km"], "lat": s["lat"], "lon": s["lon"]} if s else None
+
+
+class StationSensor(IoniqSensor):
+    """Alle Tankstellen im Umkreis, für Karte und Liste. Die Liste landet nicht in der Datenbank."""
+
+    _unrecorded_attributes = frozenset({"stations", "updated", "near", "error"})
+
+    def __init__(self, hub, entry_id):
+        super().__init__(hub, entry_id, "fuel_stations", "Tankstellen offen", lambda h: h.fuel.view()["open"] if h.fuel.stations else None, None, None, M, "mdi:gas-station", 0)
+
+    @property
+    def extra_state_attributes(self):
+        f = self.hub.fuel
+        return {"stations": [{k: v for k, v in s.items() if k != "id"} for s in f.stations], "updated": dt.datetime.fromtimestamp(f.ts, dt.UTC).isoformat() if f.ts else None, "near": f.near, "error": f.error}

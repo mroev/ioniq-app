@@ -11,13 +11,14 @@ Privates Projekt, steht in keiner Verbindung zu Hyundai.
 - **Fahrt:** rechnet den Akku mit, erkennt Mehrverbrauch und Abweichungen, plant neu und schickt eine Mitteilung
 - **Laden:** Protokoll mit Energie und Kosten je Ladung
 - **Leasing:** erlaubte gegen gefahrene Kilometer, Prognose bis zum Vertragsende
+- **Tankpreise:** alle Tankstellen im Umkreis von bis zu 25 km als Sensoren für Karte und Liste, unterwegs um das Handy statt um das Zuhause. Braucht einen eigenen, kostenlosen Schlüssel von [Tankerkönig](https://onboarding.tankerkoenig.de), Eingabe in der App unter „Mehr“ → „Tankpreise“
 
 ## Aussehen für Dashboards
 
 Die Erweiterung bringt das Aussehen der App auch auf die Dashboards von Home Assistant:
 
 - Farbschema „Ioniq“ für hell und dunkel, auswählbar im Profil. Die Datei liegt nach dem ersten Start in `themes/ioniq.yaml`
-- Karten `custom:ioniq-…`: `title`, `hero` (Ring mit drei Werten), `stat` (große Zahl), `trio`, `chart` (Verlauf mit Umschalter), `list` (auch mit Schaltern), `agenda`, `todo`, `now` und `days` (Wetter), `player`, `buttons`, `hint`, `tabs` (Leiste unten für schmale Geräte)
+- Karten `custom:ioniq-…`: `title`, `hero` (Ring mit drei Werten), `stat` (große Zahl), `trio`, `chart` (Verlauf mit Umschalter), `list` (auch mit Schaltern), `agenda`, `todo`, `now` und `days` (Wetter), `map` (Karte mit beschrifteten Nadeln), `pick` (Auswahl für einen Dropdown-Helfer), `player`, `buttons`, `hint`, `text`, `tabs` (Leiste unten für schmale Geräte)
 
 Texte und Werte dürfen Vorlagen sein, `~km~` setzt eine Einheit klein. Tippziele gehen kurz als Pfad, Adresse oder Entität:
 
@@ -43,7 +44,26 @@ Eine davon reicht:
 - [Kia Uvo / Hyundai Bluelink](https://github.com/Hyundai-Kia-Connect/kia_uvo)
 - Android Auto über die Home-Assistant-App (Sensor „Car battery“)
 
+Tankpreise liefert Tankerkönig, höchstens alle zehn Minuten.
+
 Ohne Schlüssel nutzt die App OSRM, OpenStreetMap (Overpass, Photon) und Open-Meteo. Mit einem kostenlosen TomTom-Schlüssel kommen Verkehr und mehr Säulen dazu.
+
+## Karte mit Nadeln
+
+`pins` ist eine Vorlage, die eine Liste liefert. Überlappen sich Nadeln, bleiben die besten lesbar und der Rest wird zum Punkt. Beispiel mit den Tankpreisen:
+
+```yaml
+type: custom:ioniq-map
+me: person.ich
+credit: "Preise: Tankerkönig (CC BY 4.0)"
+pins: >-
+  {% set l = state_attr('sensor.ioniq_app_tankstellen_offen', 'stations') or [] %}
+  {% set ns = namespace(p=[]) %}
+  {% for s in l | selectattr('open') | selectattr('e10') | sort(attribute='e10') %}
+  {% set ns.p = ns.p + [{'lat': s.lat, 'lon': s.lon, 'km': s.km, 'rank': loop.index, 'best': loop.first,
+  'text': s.e10, 'name': s.name, 'note': s.street, 'tap': 'https://www.google.com/maps/dir/?api=1&destination=' ~ s.lat ~ ',' ~ s.lon}] %}
+  {% endfor %}{{ ns.p }}
+```
 
 ## Installieren
 
@@ -59,4 +79,5 @@ Die App steht danach in der Seitenleiste. Unter `/ioniq/` lässt sie sich auf de
 - Schrift Inter (SIL Open Font License 1.1)
 - Symbole der Karten: Lucide (ISC-Lizenz, teils aus Feather, MIT-Lizenz)
 - Umrisse der Offline-Karte: Natural Earth (gemeinfrei) über world-atlas
+- Tankpreise: Tankerkönig (CC BY 4.0), Daten der Markttransparenzstelle für Kraftstoffe
 - Karten: OpenFreeMap, OpenMapTiles. Daten: © OpenStreetMap-Mitwirkende

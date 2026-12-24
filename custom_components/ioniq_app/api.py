@@ -11,7 +11,7 @@ from homeassistant.components.http import KEY_HASS, HomeAssistantView
 from .const import DOMAIN, VERSION
 from .planner import PlanError
 from .providers import ProviderError
-from .store import Invalid
+from .store import KEYS, Invalid
 
 LOG = logging.getLogger(__name__)
 TYPES = {"index.html": "text/html", "sw.js": "text/javascript", "manifest.webmanifest": "application/manifest+json"}
@@ -136,16 +136,20 @@ async def charges(hub, _request, rest, body):
 
 async def settings_get(hub, _request, _rest, _body):
     out = json.loads(json.dumps(hub.store.settings))
-    out["tomtom_key"] = "gesetzt" if out["tomtom_key"] else ""
+    for key in KEYS:
+        out[key] = "gesetzt" if out[key] else ""
     cars = [{"id": k, "name": c["name"] or "Auto", "source": c["source"]} for k, c in hub.car.cars.items()]
     phones = [{"id": p["id"], "name": p["name"], "tracker": bool(p["tracker"]), "auto": "car_battery" in p["auto"]} for p in hub.bridge.phones()]
-    return {"settings": out, "cars": cars, "phones": phones, "learned": hub.car.learned(), "events": hub.store.rows("SELECT * FROM events ORDER BY ts DESC LIMIT 40")}
+    return {"settings": out, "cars": cars, "phones": phones, "learned": hub.car.learned(), "events": hub.store.rows("SELECT * FROM events ORDER BY ts DESC LIMIT 40"), "fuel": hub.fuel.view()}
 
 
 async def settings_put(hub, request, rest, body):
-    if body.get("tomtom_key") == "gesetzt":
-        body.pop("tomtom_key")
+    for key in KEYS:
+        if body.get(key) == "gesetzt":
+            body.pop(key)
     hub.store.update_settings(body)
+    if "fuel_key" in body or "fuel" in body:
+        await hub.fuel_tick(force=True)
     return await settings_get(hub, request, rest, body)
 
 
@@ -209,7 +213,12 @@ async def test(hub, _request, rest, _body):
         if not await hub.trip.push("Ioniq App", "Mitteilungen kommen an.", tag="test"):
             raise Bad("Kein Handy gewählt oder Home Assistant nimmt die Mitteilung nicht an")
         return {"ok": True}
-    return {"checks": await hub.providers.check()}
+    checks = await hub.providers.check()
+    if hub.fuel.active:
+        await hub.fuel_tick(force=True)
+        f = hub.fuel.view()
+        checks.append({"name": "Tankpreise (Tankerkönig)", "ok": not f["error"], "text": f["error"] or f"{f['count']} Tankstellen im Umkreis"})
+    return {"checks": checks}
 
 
 ROUTES = {

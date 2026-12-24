@@ -69,8 +69,10 @@ class Http:
         self._last = {}
         self._locks = {}
 
-    async def json(self, method, url, *, timeout=20, polite=0.0, limit=30_000_000, **kw):
+    async def json(self, method, url, *, timeout=20, polite=0.0, limit=30_000_000, again=True, **kw):
         host = url.split("/")[2]
+        if url.startswith(TOMTOM):  # kostenlos sind fünf Anfragen je Sekunde
+            polite = 0.25
         if polite:
             lock = self._locks.setdefault(host, asyncio.Lock())
             async with lock:
@@ -80,6 +82,9 @@ class Http:
                 self._last[host] = time.monotonic()
         try:
             async with self.session.request(method, url, headers=self.headers, timeout=aiohttp.ClientTimeout(total=timeout), **kw) as r:
+                if r.status == 429 and again:  # zu viele Anfragen je Sekunde: kurz warten, dann ein zweiter Versuch
+                    await asyncio.sleep(1.2)
+                    return await self.json(method, url, timeout=timeout, polite=polite, limit=limit, again=False, **kw)
                 if r.status != 200:
                     raise ProviderError(f"{host} antwortet mit Status {r.status}")
                 # content.read(n) liefert nur, was schon da ist. Große Antworten kommen in Stücken

@@ -14,6 +14,7 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from .bridge import Bridge
 from .car import CarService
 from .const import SIGNAL
+from .fuel import Fuel
 from .planner import Planner
 from .providers import Http, Providers
 from .store import Store
@@ -31,6 +32,7 @@ class Hub:
         self.car = CarService(store, self.bridge, self.providers)
         self.planner = Planner(store, self.providers, self.car.factor)
         self.trip = Trip(store, self.planner, self.providers, self.car, self.bridge)
+        self.fuel = Fuel(store, self.providers.http, self.car)
         self._busy = asyncio.Lock()
         self._watch = None
         self._watched = ()
@@ -41,6 +43,7 @@ class Hub:
         entry.async_on_unload(self._unwatch)
 
     async def _tick(self, _now=None):
+        self.hass.async_create_background_task(self.fuel_tick(), "ioniq_app Tankpreise")
         if self._busy.locked():
             return
         async with self._busy:
@@ -52,6 +55,14 @@ class Hub:
             except Exception:  # noqa: BLE001 - ein Fehler darf den Takt nicht anhalten
                 LOG.exception("Aktualisierung fehlgeschlagen")
         async_dispatcher_send(self.hass, SIGNAL)
+
+    async def fuel_tick(self, force=False):
+        """Läuft neben dem Takt, damit eine langsame Antwort keine Fahrt aufhält."""
+        try:
+            if await self.fuel.tick(force):
+                async_dispatcher_send(self.hass, SIGNAL)
+        except Exception:  # noqa: BLE001
+            LOG.exception("Tankpreise fehlgeschlagen")
 
     @callback
     def _rewatch(self):

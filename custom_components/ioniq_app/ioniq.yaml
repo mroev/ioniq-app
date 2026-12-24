@@ -101,6 +101,7 @@ Ioniq:
       ion-pink: "#E0204A"
       ion-green: "#1E8E3E"
       ion-red: "#D70015"
+      ion-onfill: "#FFFFFF"
       ion-ok: "#34C759"
       ion-warn: "#FF9500"
     dark:
@@ -161,5 +162,6 @@ Ioniq:
       ion-pink: "#FF4D79"
       ion-green: "#30D158"
       ion-red: "#FF453A"
+      ion-onfill: "#06210F"
       ion-ok: "#30D158"
       ion-warn: "#FF9F0A"
