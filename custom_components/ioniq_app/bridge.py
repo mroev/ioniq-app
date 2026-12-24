@@ -10,6 +10,7 @@ from homeassistant.util import slugify
 
 LOG = logging.getLogger(__name__)
 # Werte, die die Companion App über Android Auto direkt aus dem Auto liest
+CAR_DOMAINS = ("pleos_vehicle_data", "kia_uvo")
 AUTO_KEYS = ("car_battery", "car_range_remaining", "car_odometer", "car_charging_status", "car_speed")
 
 
@@ -43,9 +44,14 @@ class Bridge:
         return {"state": s.state, "attributes": s.attributes, "last_updated": s.last_updated.isoformat(), "last_reported": s.last_reported.isoformat()}
 
     def registry(self):
-        names = {d.id: d.name_by_user or d.name or "" for d in dr.async_get(self.hass).devices.values()}
-        return [{"entity_id": e.entity_id, "platform": e.platform, "unique_id": e.unique_id, "device_id": e.device_id, "disabled_by": e.disabled_by}
-                for e in er.async_get(self.hass).entities.values() if e.platform in ("pleos_vehicle_data", "kia_uvo")], names
+        """Entitäten und Gerätenamen der Auto-Integrationen."""
+        devices, entities, names, out = dr.async_get(self.hass), er.async_get(self.hass), {}, []
+        for domain in CAR_DOMAINS:
+            for entry in self.hass.config_entries.async_entries(domain):
+                names |= {d.id: d.name_by_user or d.name or "" for d in dr.async_entries_for_config_entry(devices, entry.entry_id)}
+                out += [{"entity_id": e.entity_id, "platform": e.platform, "unique_id": e.unique_id, "device_id": e.device_id, "disabled_by": e.disabled_by}
+                        for e in er.async_entries_for_config_entry(entities, entry.entry_id)]
+        return out, names
 
     def phones(self):
         """Handys mit Companion App: Name, Standort und Werte aus Android Auto."""
