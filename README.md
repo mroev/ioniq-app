@@ -107,7 +107,7 @@ Ohne Schlüssel nutzt die App außerdem OSRM, OpenStreetMap (Overpass, Photon) u
 - `Laden am günstigsten`: niedrigster Preis eines offenen Schnellladers im Umkreis von 15 km, mit Betreiber, Adresse und Entfernung
 - `Schnelllader offen`: Anzahl, im Attribut `stations` die Liste für Karte und Dashboards
 - `Losfahren`: Abfahrtszeit zum nächsten Termin, dazu Titel, Ort, Dauer, Stau und Akku bei Ankunft
-- `Laden nötig`: an, wenn der Akku für die Termine der nächsten zwei Tage nicht reicht, mit dem nötigen Ladestand
+- `Laden nötig`: an, wenn der Akku für die Termine von heute und morgen nicht reicht, mit dem nötigen Ladestand
 - `Gefahren heute`, `Gefahren in der Woche`, `Gefahren im Monat`: aus dem Kilometerstand
 - `Verbindungen gestört`: Anzahl, im Attribut `list` die Namen
 
