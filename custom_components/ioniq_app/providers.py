@@ -241,8 +241,8 @@ class Providers:
                 return known, "Zwischenspeicher"
             raise ProviderError("Die Ladesäulen lassen sich gerade nicht laden") from None
 
-    async def _tomtom_stations(self, route, min_kw, max_detour=480, **other):
-        """Die Suche liefert höchstens 20 Treffer, deshalb stückweise."""
+    async def _tomtom_stations(self, route, min_kw, max_detour=480):
+        """Die Suche liefert höchstens 20 Treffer, deshalb stückweise. Ohne categorySet: Mit 7309 kommt hier immer eine leere Liste."""
         pieces = max(1, min(8, math.ceil(route.metres / 60_000)))
         out = {}
 
@@ -251,9 +251,9 @@ class Providers:
             line = [at(route.points, route.cum, lo)] + [p for p, c in zip(route.points, route.cum) if lo < c < hi]
             line.append(at(route.points, route.cum, hi))
             line = simplify(line, 40)
-            params = {"key": self.key, "maxDetourTime": max_detour, "categorySet": 7309, "connectorSet": "IEC62196Type2CCS", "minPowerKW": min_kw, "limit": 20, "language": "de-DE"} | other
-            data = await self.http.json("POST", f"{TOMTOM}/search/2/searchAlongRoute/electric%20vehicle%20station.json",
-                                        params={k: v for k, v in params.items() if v is not None}, json={"route": {"points": [{"lat": a, "lon": b} for a, b in line]}})
+            data = await self.http.json("POST", f"{TOMTOM}/search/2/searchAlongRoute/electric%20vehicle%20station.json", params={
+                "key": self.key, "maxDetourTime": max_detour, "connectorSet": "IEC62196Type2CCS", "minPowerKW": min_kw, "limit": 20, "language": "de-DE"},
+                json={"route": {"points": [{"lat": a, "lon": b} for a, b in line]}})
             return data.get("results") or []
 
         for part in await asyncio.gather(*(piece(k) for k in range(pieces))):
@@ -423,14 +423,10 @@ class Providers:
                 return f"{r.metres / 1000:.1f} km, {r.delay // 60} min Stau"
 
             async def tt_stations():
-                r = state.get("t") or state["r"]
-                state["s"] = await self._tomtom_stations(r, 50)
-                if state["s"]:
-                    return f"{len(state['s'])} Standorte"
-                text = []
-                for name, other in {"Sprache": {"language": None}, "Leistung": {"minPowerKW": None}, "Kategorie": {"categorySet": None}, "Stecker": {"connectorSet": None}, "alles": {"language": None, "minPowerKW": None, "categorySet": None, "connectorSet": None}}.items():
-                    text.append(f"ohne {name} {len(await self._tomtom_stations(r, 50, 1500, **other))}")
-                return "0 Standorte, " + ", ".join(text)
+                state["s"] = await self._tomtom_stations(state.get("t") or state["r"], 50)
+                if not state["s"]:
+                    raise ProviderError("keine gefunden, der Planer nimmt OpenStreetMap")
+                return f"{len(state['s'])} Standorte"
 
             async def tt_avail():
                 for s in state.get("s", []):

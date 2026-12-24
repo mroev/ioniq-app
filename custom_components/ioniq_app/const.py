@@ -2,5 +2,5 @@
 
 DOMAIN = "ioniq_app"
 NAME = "Ioniq App"
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 SIGNAL = "ioniq_app_update"
