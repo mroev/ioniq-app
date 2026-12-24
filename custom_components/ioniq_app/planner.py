@@ -18,11 +18,12 @@ import re
 import secrets
 import time
 from bisect import bisect_left
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
 from . import energy, hours, opendata, prices
-from .geo import at, dist, encode, interp, project, simplify
+from .geo import at, bearing, dist, encode, interp, project, simplify
 from .providers import ProviderError, Weather, headwind
 
 WEIGHT = {"fast": 0.4, "balanced": 3.5, "cheap": 12.0}  # Minuten, die ein Euro wert ist
@@ -99,7 +100,7 @@ def along(stations, route, max_off, pin=()):
             one_way = max(10.0, x["detour_s"] / 2)
         else:
             one_way = 20.0 if off < 180 else 40 + off * 1.4 / 12.5
-        out.append(x | {"s": s * scale, "off": off, "t": one_way / 60, "e_km": off * 1.4 / 1000,
+        out.append(x | {"s": s * scale, "off": off, "t": one_way / 60, "e_km": off * 1.4 / 1000, "course": bearing(at(line, cum, s - 1000), at(line, cum, s + 1000)),
                         "across": bool(fast and REST.search(f"{x.get('title', '')} {x.get('addr', '')}")),
                         "doubt": WRONG_SIDE if fast and off < 350 and x.get("detour_s") is None else 0.0})
     return sorted(out, key=lambda n: n["s"])
@@ -250,6 +251,7 @@ def words(names):
 class Planner:
     def __init__(self, store, providers, factor):
         self.store, self.providers, self.factor = store, providers, factor
+        self.late = OrderedDict()  # Säule: (Kurs, Minuten Umweg, Zeit). Aus früheren Plänen, damit der nächste weniger Strecken holen muss
 
     def vehicle(self, extra=1.0):
         return energy.Vehicle.from_settings(self.store.settings["car"], self.factor() * extra)
@@ -322,13 +324,14 @@ class Planner:
             nodes = thin([n for n in spots if not n["why"] or n["pinned"]], route.metres)
             liked = [n for n in nodes if n["liked"]]
             step(f"{sum(1 for n in spots if not n['why'])} Säulen am Weg, Preise und Ladezeiten werden verglichen")
+            job.late |= {n["id"]: self.late[n["id"]][1] for n in nodes if self._same_way(n)}
             keys, jobs = [strategy], [self._stops(nodes, job, strategy)]
             if variants:
                 keys += [k for k in WEIGHT if k != strategy]
-                jobs += [self._stops(nodes, job, k) for k in keys[1:]]
+                jobs += [self._stops(nodes, job, k, 4) for k in keys[1:]]
                 if liked and len(liked) < len(nodes) and not only:
                     keys.append("liked")
-                    jobs.append(self._stops(liked, job, "balanced"))
+                    jobs.append(self._stops(liked, job, "balanced", 4))
             main, *others = await asyncio.gather(*jobs, return_exceptions=True)
             if isinstance(main, BaseException):
                 raise main
@@ -401,7 +404,7 @@ class Planner:
             if n["open"][0] == hours.MAYBE and n.get("busy") and fresh < 1800 and eta - time.time() < 3600:
                 n["open"] = hours.OPEN, "Laden hat zu, dort lädt aber gerade jemand"
             state = opendata.avail(n) if n.get("src") == "open" and fresh < 3 * 3600 else None
-            penalty = {0: 2.0, 1: 5.0, 2: 1.5, 3: 0.8}.get(n["count"] - (state["down"] if state else 0), 0.0) + next((v for k, v in QUIRKS.items() if k in low), 0.0)
+            penalty = {0: 2.0, 1: 8.0, 2: 2.0, 3: 0.8}.get(n["count"] - (state["down"] if state else 0), 0.0) + next((v for k, v in QUIRKS.items() if k in low), 0.0)
             penalty += 0 if n.get("kw_known", True) else 6.0
             penalty += 12.0 if n["open"][0] == hours.MAYBE else 0.0
             penalty += 5.0 if state and not state["free"] and fresh < 1800 and eta - time.time() < 3600 else 0.0
@@ -470,11 +473,16 @@ class Planner:
 
     # ---------- Suchen und nachrechnen ----------
 
-    async def _stops(self, nodes, job, key):
+    def _same_way(self, n):
+        """Kennt ein früherer Plan den Umweg zu dieser Säule in dieser Richtung?"""
+        got = self.late.get(n["id"])
+        return bool(got) and abs((got[0] - n["course"] + 180) % 360 - 180) < 50 and time.time() - got[2] < 7 * 86400
+
+    async def _stops(self, nodes, job, key, rounds=6):
         """Beste Stopps suchen und auf der echten Route über die Säulen nachrechnen. Was die echte Route über Umwege verrät, wissen dann alle Vorschläge."""
         safety, best = 1.0, None
         a, b = (job.start["lat"], job.start["lon"]), (job.dest["lat"], job.dest["lon"])
-        for _ in range(6):
+        for _ in range(rounds):
             known = dict(job.late)
             ready = self._prepare(nodes, job, key, known, safety)
             picked, relaxed = await asyncio.to_thread(self._search, ready, job, safety)
@@ -507,7 +515,11 @@ class Planner:
             for stop, metres in zip(stops, over):
                 late = max(0.0, metres - 1500) / 1000 * 0.9
                 job.late[stop["id"]] = late
+                self.late[stop["id"]] = stop["course"], late, time.time()
+                self.late.move_to_end(stop["id"])
                 news = news or late > known.get(stop["id"], stop["doubt"]) + 1.5 and not stop["pinned"]
+            while len(self.late) > 2000:
+                self.late.popitem(last=False)
             if not news:
                 break
         return best

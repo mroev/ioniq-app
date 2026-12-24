@@ -11,6 +11,7 @@ import logging
 import math
 import re
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
@@ -188,6 +189,7 @@ class Providers:
     def __init__(self, http, store, open_=None):
         self.http, self.store, self.open = http, store, open_
         self.notes = {}
+        self.trails = deque(maxlen=12)  # TomTom-Säulen der letzten Strecken
 
     @property
     def key(self):
@@ -300,7 +302,11 @@ class Providers:
     async def _tomtom_stations(self, route, min_kw, max_detour=480):
         """Die Suche liefert höchstens 20 Treffer, deshalb stückweise. Ohne categorySet: Mit 7309 kommt hier immer eine leere Liste."""
         pieces = max(1, min(8, math.ceil(route.metres / 60_000)))
-        out = {}
+        out, marks = {}, [at(route.points, route.cum, route.metres * k / 12) for k in range(13)]
+        # Dieselbe Strecke mit anderem Filter oder Akkustand: Die Säulen am Weg sind noch bekannt
+        for ts, kind, old, found in self.trails:
+            if time.time() - ts < 3600 and kind == (min_kw, max_detour) and all(dist(a, b) < 1500 for a, b in zip(marks, old)):
+                return [dict(s) for s in found]
 
         async def piece(k):
             lo, hi = route.metres * k / pieces, route.metres * (k + 1) / pieces
@@ -317,7 +323,8 @@ class Providers:
                 s = parse_tomtom_station(r)
                 if s:
                     out[s["id"]] = s
-        return list(out.values())
+        self.trails.append((time.time(), (min_kw, max_detour), marks, list(out.values())))
+        return [dict(s) for s in out.values()]
 
     async def _overpass(self, route, corridor_m):
         line = simplify(route.points, 250)
