@@ -65,6 +65,9 @@ const run = async (job, btn) => { if (btn) btn.disabled = true; try { return awa
 // ---------- Rahmen ----------
 const TABS = [["auto", "Auto", ic.car], ["route", "Route", ic.route], ["laden", "Laden", ic.bolt], ["mehr", "Mehr", ic.more]];
 $("#tabs").insertAdjacentHTML("beforeend", TABS.map(([k, n, i]) => `<button data-tab="${k}">${i}<span>${n}</span></button>`).join(""));
+// In Home Assistant führt ein runder Knopf neben der Leiste zurück zur Startseite
+const host = () => { try { return embedded && window.parent.document.querySelector("home-assistant") ? window.parent : null; } catch { return null; } };
+if (host()) { document.body.classList.add("in"); $("#tabs").insertAdjacentHTML("beforebegin", `<button id="home" data-do="home" aria-label="Zur Startseite">${ic.home}</button>`); }
 addEventListener("scroll", () => document.body.classList.toggle("scrolled", scrollY > 46), { passive: true });
 function show(tab, keep) {
   S.tab = tab; const i = TABS.findIndex((t) => t[0] === tab);
@@ -261,7 +264,7 @@ function tarSheet(i) { const t = S.settings.settings.tariffs[i] || { match: "", 
 // ---------- Bedienung ----------
 const loading = (t = "") => `<div class="load"><div class="spin"></div>${t}</div>`;
 const ACT = {
-  close: closeSheet, login, lease: leaseSheet, pick: (a) => pickSheet(a), dest: (a) => { S.which = "to"; setPlace(placeList()[a]); }, place: (a) => setPlace(placeList()[a]), hit: (a) => setPlace(S.hits[a]), me: () => { S.from = { me: true, name: "Mein Standort" }; S.plan = null; closeSheet(); vRoute(); },
+  close: closeSheet, home: () => { const w = host(); if (!w) return; const h = w.document.querySelector("home-assistant").hass; w.history.pushState(null, "", "/" + (h?.userData?.default_panel || h?.systemData?.default_panel || "home")); w.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } })); }, login, lease: leaseSheet, pick: (a) => pickSheet(a), dest: (a) => { S.which = "to"; setPlace(placeList()[a]); }, place: (a) => setPlace(placeList()[a]), hit: (a) => setPlace(S.hits[a]), me: () => { S.from = { me: true, name: "Mein Standort" }; S.plan = null; closeSheet(); vRoute(); },
   step: (a) => { const [k, n] = a.split(","); S[k] = Math.max(k === "soc" ? 5 : 5, Math.min(k === "soc" ? 100 : 60, S[k] + +n)); if (k === "soc") S.socSet = true; S.plan = null; vRoute(); }, plan: (_, b) => run(plan, b), stop: (i) => stopSheet(+i),
   without: (id) => { S.exclude.push(id); S.pin = S.pin.filter((x) => x !== id); closeSheet(); run(plan); }, pin: (id) => { S.pin = [id]; S.exclude = S.exclude.filter((x) => x !== id); closeSheet(); run(plan); },
   start: (_, b) => run(async () => { const url = S.plan.gmaps; S.state.trip = await api("trip/start", "POST", { plan_id: S.plan.id }); S.plan = null; vRoute(); scrollTo(0, 0); window.open(url, "_blank", "noopener"); }, b),

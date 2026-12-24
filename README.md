@@ -12,6 +12,29 @@ Privates Projekt, steht in keiner Verbindung zu Hyundai.
 - **Laden:** Protokoll mit Energie und Kosten je Ladung
 - **Leasing:** erlaubte gegen gefahrene Kilometer, Prognose bis zum Vertragsende
 
+## Aussehen für Dashboards
+
+Die Erweiterung bringt das Aussehen der App auch auf die Dashboards von Home Assistant:
+
+- Farbschema „Ioniq“ für hell und dunkel, auswählbar im Profil. Die Datei liegt nach dem ersten Start in `themes/ioniq.yaml`
+- Karten `custom:ioniq-…`: `title`, `hero` (Ring mit drei Werten), `stat` (große Zahl), `trio`, `chart` (Verlauf mit Umschalter), `list` (auch mit Schaltern), `agenda`, `todo`, `now` und `days` (Wetter), `player`, `buttons`, `hint`, `tabs` (Leiste unten für schmale Geräte)
+
+Texte und Werte dürfen Vorlagen sein, `~km~` setzt eine Einheit klein. Tippziele gehen kurz als Pfad, Adresse oder Entität:
+
+```yaml
+type: custom:ioniq-stat
+name: Auto
+icon: car
+color: green
+value: "{{ states('sensor.ioniq_3_battery_level') | round }}~%~"
+meter:
+  value: "{{ states('sensor.ioniq_3_battery_level') }}"
+note: "{{ states('sensor.ioniq_app_reichweite_alltag') }} km"
+tap: /ioniq-app
+grid_options:
+  columns: 6
+```
+
 ## Datenquellen
 
 Eine davon reicht:
@@ -34,5 +57,6 @@ Die App steht danach in der Seitenleiste. Unter `/ioniq/` lässt sie sich auf de
 
 - MapLibre GL JS (BSD-3-Clause)
 - Schrift Inter (SIL Open Font License 1.1)
+- Symbole der Karten: Lucide (ISC-Lizenz, teils aus Feather, MIT-Lizenz)
 - Umrisse der Offline-Karte: Natural Earth (gemeinfrei) über world-atlas
 - Karten: OpenFreeMap, OpenMapTiles. Daten: © OpenStreetMap-Mitwirkende

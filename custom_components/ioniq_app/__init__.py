@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 
 from .api import ApiView, PageView
 from .const import DOMAIN, VERSION
+from .design import add_cards, add_theme, remove_theme
 from .hub import Hub, IoniqEntry
 from .store import Store
 
@@ -25,9 +26,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: IoniqEntry) -> bool:
         files = await hass.async_add_executor_job(_pages)
         hass.http.register_view(PageView(files))
         hass.http.register_view(ApiView())
+        add_cards(hass)
     frontend.async_register_built_in_panel(
         hass, "iframe", sidebar_title="Ioniq", sidebar_icon="mdi:car-electric", frontend_url_path="ioniq-app",
         config={"url": f"/ioniq/?v={VERSION}"}, update=True)
+    await add_theme(hass)
     await hub.refresh()
     hub.start(entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -45,3 +48,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: IoniqEntry) -> bool:
         entry.runtime_data.trip.save()
         await hass.async_add_executor_job(entry.runtime_data.store.close)
     return ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: IoniqEntry) -> None:
+    await remove_theme(hass)
