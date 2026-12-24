@@ -113,7 +113,7 @@ async def reach(hub, ort):
         return "Die Strecke lässt sich gerade nicht berechnen."
     veh = hub.planner.vehicle()
     left, reserve = car["soc"] - profile(route, veh, weather)[-1] / veh.cap * 100, hub.store.settings["plan"]["arrival_soc"]
-    way = f"bis {spot['name']} sind es {km(route.metres / 1000)}"
+    way = f"bis {spot['name'].split(',')[0]} sind es {km(route.metres / 1000)}"
     if left >= reserve:
         return f"Ja, {way}. Du kommst mit rund {left:.0f} Prozent an."
     if left >= 4:

@@ -49,6 +49,15 @@ def words(text):
     return [re.sub(r"(?<=\w)strasse$", "str", w) for w in re.findall(r"[^\W\d_]{4,}", plain) if w not in ("deutschland", "germany", "nederland", "netherlands")]
 
 
+def same_town(text, hit):
+    return bool(hit.get("town")) and hit["name"].split(",")[0].casefold() == text.strip().casefold()
+
+
+def nearest(hits, near):
+    """Bei gleichnamigen Orten der nähere, Norddeich gibt es auch in Dithmarschen."""
+    return min(hits, key=lambda h: dist(near, (h["lat"], h["lon"])) if near else 0, default=None)
+
+
 def fits(text, hit):
     """Ist der Treffer der Ortssuche wirklich gemeint? Zu „Küche“ findet sie auch ein Küchenstudio."""
     found = f"{hit['name']}, {hit['sub']}"
@@ -57,7 +66,7 @@ def fits(text, hit):
         return code[0] in there
     want, got = words(text), set(words(found))
     if len(text.split()) == 1 and "," not in text:
-        return bool(hit.get("town")) and hit["name"].split(",")[0].casefold() == text.casefold()
+        return same_town(text, hit)
     hits = sum(w in got for w in want)
     if not re.search(r"\d|,", text):
         return bool(want) and hits == len(want)
@@ -252,8 +261,12 @@ class Agenda:
         return None
 
     async def find(self, text, home, near):
-        """Ort zu einer Frage. Wer fragt, meint einen Ort, deshalb zählt der erste Treffer."""
-        return self._known(text, home) or next(iter(await self.providers.search(text, near)), None)
+        """Ort zu einer Frage. Wer fragt, meint einen Ort, deshalb zählt im Zweifel der erste Treffer."""
+        spot = self._known(text, home)
+        if spot:
+            return spot
+        hits = await self.providers.search(text, near)
+        return nearest([h for h in hits if same_town(text, h)], near) or next(iter(hits), None)
 
     async def _where(self, text, home):
         """Ort aus dem Freitext des Kalenders: gemerkte Orte, Zonen, dann die Ortssuche. Ergebnisse bleiben gespeichert."""
@@ -267,7 +280,8 @@ class Agenda:
             parts = [p.strip() for p in text.split(",")]
             spot = None
             for attempt in dict.fromkeys([text, ", ".join(parts[1:]) if len(parts) > 2 else text]):  # „Praxis Beispiel, Straße 1, Ort“ kennt nicht jeder Dienst
-                hit = next((h for h in (await self.providers.search(attempt, near))[:3] if fits(text, h) and (near is None or dist(near, (h["lat"], h["lon"])) < FAR_M)), None)
+                hits = [h for h in await self.providers.search(attempt, near) if fits(text, h) and (near is None or dist(near, (h["lat"], h["lon"])) < FAR_M)]
+                hit = nearest([h for h in hits if same_town(text, h)], near) or next(iter(hits), None)
                 if hit:
                     spot = {k: hit[k] for k in ("name", "sub", "lat", "lon")}
                     break
