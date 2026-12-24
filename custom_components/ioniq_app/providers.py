@@ -80,9 +80,14 @@ class Http:
                 self._last[host] = time.monotonic()
         try:
             async with self.session.request(method, url, headers=self.headers, timeout=aiohttp.ClientTimeout(total=timeout), **kw) as r:
-                raw = await r.content.read(limit)
                 if r.status != 200:
                     raise ProviderError(f"{host} antwortet mit Status {r.status}")
+                # content.read(n) liefert nur, was schon da ist. Große Antworten kommen in Stücken
+                raw = bytearray()
+                async for chunk in r.content.iter_chunked(65536):
+                    raw += chunk
+                    if len(raw) > limit:
+                        raise ProviderError(f"{host} schickt zu viele Daten")
                 return json.loads(raw)
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
             raise ProviderError(f"{host} ist nicht erreichbar ({type(e).__name__})") from None

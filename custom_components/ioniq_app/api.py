@@ -84,7 +84,7 @@ class ApiView(HomeAssistantView):
         body = {}
         if request.method != "GET":
             try:
-                raw = await request.content.read(200_000)
+                raw = await request.read()
                 body = json.loads(raw) if raw else {}
             except ValueError:
                 return self.json_message("Ungültige Anfrage", 400)
