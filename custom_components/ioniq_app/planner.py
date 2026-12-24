@@ -29,6 +29,7 @@ CORRIDOR_M = 4000
 WIDE_M = 12_000  # letzter Versuch, wenn direkt an der Strecke nichts passt
 SLOW_KW = 45
 BOTHER = 3.0    # Minuten, die ein weiterer Stopp gefühlt kostet, über die reine Zeit hinaus
+FULLER = 0.3    # Minuten je Prozentpunkt über der gewünschten Obergrenze
 SHORTEST = 10   # Prozentpunkte, für weniger lohnt sich kein Halt
 PERCENT = list(range(101))
 QUIRKS = {"tesla": 4.0}  # Minuten extra: Die Kabel der älteren Säulen reichen nicht bis zum Anschluss vorne rechts, man parkt quer
@@ -163,9 +164,10 @@ def optimise(nodes, need, minutes, soc0, veh, opts):
             a = soc - SHORTEST
             if a >= 0 and arrive[i][a] < inf and arrive[i][a] - table[a] < best:
                 best, origin = arrive[i][a] - table[a], a
-            if origin is None or soc > opts["max_charge"]:
+            if origin is None:
                 continue
-            cost = best + table[soc] + opts["overhead"] + node["penalty"]
+            # Über der gewünschten Obergrenze nur, wenn es einen weiteren Stopp spart
+            cost = best + table[soc] + opts["overhead"] + node["penalty"] + FULLER * max(0, soc - opts["max_charge"])
             leave_from[i][soc] = origin
             relax(i, soc, cost, node["e_pct"], node["t"])
     k = min(range(size), key=lambda x: arrive[n][x])
@@ -262,6 +264,12 @@ class Planner:
         now = time.time() if now is None else now
         later = now if now > time.time() + 900 else None
         exclude, pin = set(exclude), set(pin)
+        spent, mark = {}, [time.monotonic()]
+
+        def lap(name):
+            t = time.monotonic()
+            spent[name], mark[0] = round(spent.get(name, 0) + t - mark[0], 1), t
+
         try:
             route = await self.providers.route([a, b], p["cruise_kmh"], depart=later)
             if weather is None:
@@ -269,6 +277,7 @@ class Planner:
                 weather = await self.providers.weather([at(route.points, route.cum, m * f) for f in (0.1, 0.5, 0.9)], when=later)
         except ProviderError as e:
             raise PlanError(str(e)) from None
+        lap("route")
         veh = self.vehicle(extra)
         warnings = []
         if not weather.known:
@@ -296,6 +305,7 @@ class Planner:
                     pool[width] = await self.providers.stations(route, corridor_m=width, min_kw=SLOW_KW)
                 except ProviderError as e:
                     raise PlanError(str(e)) from None
+                lap("sites")
             found, source = pool[width]
             spots = self._spots(job, found, width, floor_kw, names, exclude, pin, shut)
             nodes = thin([n for n in spots if not n["why"] or n["pinned"]], route.metres)
@@ -332,18 +342,21 @@ class Planner:
             fits[strategy] = min((f for f in fits.values() if not f.relaxed or main.relaxed), key=lambda f: f.effort(strategy))
         results, seen = {}, {}
         for key, fit in fits.items():
-            mark = tuple((s["id"], round(target)) for s, (_, target) in zip(fit.stops, fit.levels))
-            if mark not in seen:
+            same = tuple((s["id"], round(target)) for s, (_, target) in zip(fit.stops, fit.levels))
+            if same not in seen:
                 notes = [f"Knapp: Mit {p['min_stop_soc']} % Reserve geht es nicht, geplant mit weniger"] if fit.relaxed else []
-                seen[mark] = self._result(job, fit, warnings + notes, source, spots)
-            results[key] = seen[mark]
+                seen[same] = self._result(job, fit, warnings + notes, source, spots)
+            results[key] = seen[same]
+        lap("search")
         broken = await self._refresh(seen.values())
+        lap("status")
         if broken and again:
             got = await self.plan(start, dest, soc, arrival_soc=arrival_soc, exclude=exclude | {s["id"] for s in broken}, pin=pin - {s["id"] for s in broken}, extra=extra, weather=weather,
                                   now=now, only=only, strategy=strategy, variants=variants, again=False)
             got["hints"].append(f"{words(sorted({s['name'] for s in broken}))} fällt aus, die Säulen dort melden eine Störung")
             return got
         result = results[strategy]
+        result["source"]["seconds"] = spent
         if variants:
             more["variants"] = self._label(results, strategy)
             inside = {s["id"] for r in results.values() for s in r["stops"]}
@@ -422,9 +435,10 @@ class Planner:
             for s in plan["stops"]:
                 stops.setdefault(s["id"], []).append(s)
         async def ask(stop):
-            if stop["avail"] and time.time() - (stop["st"] or 0) < 300:  # gerade erst geholt
+            soon = stop["eta"] - time.time() < 3600
+            if stop["avail"] and time.time() - (stop["st"] or 0) < (300 if soon else 1800):  # frisch genug
                 return stop["avail"]
-            return await asyncio.wait_for(self.providers.availability(stop), 5)
+            return await asyncio.wait_for(self.providers.availability(stop), 4)
 
         got = await asyncio.gather(*(ask(rows[0]) for rows in stops.values()), return_exceptions=True)
         broken = []
@@ -458,8 +472,7 @@ class Planner:
                 job.routes[ids] = full
             full_kwh = profile(full, job.veh, job.weather)
             levels = self._fit(picked, full, full_kwh, job.veh, job.soc, job.arrival, job.p, relaxed)
-            # Umwege, die erst die echte Route zeigt (falsche Fahrtrichtung, lange Abfahrt).
-            over = full.metres - job.route.metres - sum(2 * s["e_km"] * 1000 for s in stops)
+            over = self._detours(stops, full, job.route)
             if levels is None:
                 safety += 0.04
                 continue
@@ -471,12 +484,26 @@ class Planner:
             fit = Fit(picked, stops, full, full_kwh, levels, relaxed, minutes, cost)
             if best is None or fit.effort(key) < best.effort(key):
                 best = fit
-            if over < 6000 or not stops:
+            far = [(s, m) for s, m in zip(stops, over) if m > 3500 and not s["pinned"]]
+            if not far:
                 break
-            for s in stops:
-                if not s["pinned"]:
-                    extra_t[s["id"]] = extra_t.get(s["id"], 0) + over / len(stops) / 1000 * 0.9
+            for s, m in far:
+                extra_t[s["id"]] = extra_t.get(s["id"], 0) + m / 1000 * 0.9
         return best
+
+    @staticmethod
+    def _detours(stops, full, direct):
+        """Meter je Stopp, die erst die echte Strecke zeigt: falsche Fahrtrichtung, lange Abfahrt."""
+        marks = [0.0] + [s["s"] for s in stops] + [direct.cum[-1]]
+        side = [0.0] + [s["e_km"] * 1000 for s in stops] + [0.0]
+        ends = [0] + full.legs
+        over = [0.0] * (len(stops) + 2)
+        for i in range(len(ends) - 1):
+            more = full.cum[ends[i + 1]] - full.cum[ends[i]] - (marks[i + 1] - marks[i]) - side[i] - side[i + 1]
+            share = 0.5 if 0 < i and i + 1 < len(ends) - 1 else 1.0  # zwischen zwei Stopps trägt jeder die Hälfte
+            for k in (i, i + 1):
+                over[k] += more * share
+        return over[1:-1]
 
     @staticmethod
     def _prepare(nodes, job, key, extra_t, safety):
@@ -501,12 +528,11 @@ class Planner:
         picked = optimise(nodes, need, minutes, job.soc, veh, opts)
         if picked:
             return picked, False
-        # Erst voller laden, dann knapper ankommen.
-        for change in ({"max_charge": 100}, {"max_charge": 100, "min_stop": min(5, p["min_stop_soc"])},
-                       {"max_charge": 100, "min_stop": min(3, p["min_stop_soc"]), "arrival": min(job.arrival, 8)}):
+        # Dann knapper ankommen.
+        for change in ({"min_stop": min(5, p["min_stop_soc"])}, {"min_stop": min(3, p["min_stop_soc"]), "arrival": min(job.arrival, 8)}):
             picked = optimise(nodes, need, minutes, job.soc, veh, opts | change)
             if picked:
-                return picked, "min_stop" in change
+                return picked, True
         return None, False
 
     @staticmethod
