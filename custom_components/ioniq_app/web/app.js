@@ -177,7 +177,15 @@ function setPlace(p) { S[S.which === "from" ? "from" : "to"] = { lat: p.lat, lon
 
 /* Die Ortung im Browser antwortet in der App von Home Assistant nie. Dort und wenn sie zu lange braucht, hilft der Standort,
    den Home Assistant vom Handy kennt. */
-const inApp = [window, window.parent].some((w) => { try { return !!(w.externalApp || w.externalAppV2 || w.webkit?.messageHandlers?.getExternalAuth); } catch { return false; } });
+const inApp = [window, window.parent].some((w) => { try { return !!(w.externalApp || w.externalAppV2 || w.webkit?.messageHandlers?.getExternalAuth); } catch { return false; } }) || /Home Assistant\//.test(navigator.userAgent);
+/* Die Handy-App kennt kein zweites Fenster, und Home Assistant sperrt eingebettete Seiten ein: Ein Link nach außen verpufft dort.
+   Deshalb klickt ihn die äußere Seite an. Die App erkennt die fremde Adresse und gibt sie ans Handy weiter, etwa an Google Maps */
+function leave(url) {
+  const out = inApp && host();
+  if (!out) return void window.open(url, "_blank", "noopener");
+  const a = out.document.createElement("a"); a.href = url; a.rel = "noopener"; a.style.display = "none";
+  out.document.body.append(a); a.click(); a.remove();
+}
 const browserSpot = () => new Promise((ok, no) => { const t = setTimeout(() => no(new Error("zu langsam")), 4000), end = (f) => (x) => { clearTimeout(t); f(x); }; navigator.geolocation.getCurrentPosition(end((p) => ok({ lat: p.coords.latitude, lon: p.coords.longitude, src: "browser", age_min: 0 })), end(no), { enableHighAccuracy: true, timeout: 3800, maximumAge: 60000 }); });
 async function locate() {
   let at = S.at && Date.now() - S.at.ts < 30000 ? S.at : null;
@@ -424,7 +432,7 @@ const ACT = {
   nf: (k) => { S.f[k] = k === "kw" ? (S.f.kw ? 0 : 100) : !S.f[k]; S.f.ops = []; nearKeep(); }, nop: (n) => { toggle(S.f.ops, n); nearKeep(); }, nsort: (k) => { S.f.sort = k; nearKeep(); }, nall: () => { S.f.all = true; nearPaint(); },
   wider: (_, b) => run(async () => { S.radius = S.radius < 30 ? 30 : 45; S.f.all = false; await nearLoad(false); if (here()) nearPaint(true); await nearLoad(true); if (here()) nearPaint(); }, b),
   without: (id) => { S.exclude.push(id); S.pin = S.pin.filter((x) => x !== id); closeSheet(); run(plan); }, pin: (id) => { S.pin = [id]; S.exclude = S.exclude.filter((x) => x !== id); closeSheet(); run(plan); },
-  start: (_, b) => run(async () => { const url = S.shown.gmaps; S.state.trip = await api("trip/start", "POST", { plan_id: S.shown.id }); S.plan = S.shown = null; vRoute(); scrollTo(0, 0); window.open(url, "_blank", "noopener"); }, b),
+  start: (_, b) => run(async () => { const url = S.shown.gmaps; S.state.trip = await api("trip/start", "POST", { plan_id: S.shown.id }); S.plan = S.shown = null; vRoute(); scrollTo(0, 0); leave(url); }, b),
   tend: () => run(async () => { S.state.trip = await api("trip/stop", "POST", {}); untrack(); render(); }), replan: (_, b) => run(async () => { S.state.trip = await api("trip/replan", "POST", {}); toast("Neu geplant"); render(); }, b), tskip: (id, b) => run(async () => { S.state.trip = await api("trip/replan", "POST", { exclude: [id] }); toast("Neue Säule gewählt"); render(); }, b),
   tsoc: (n) => { const o = $("#tsoc"), v = Math.max(1, Math.min(100, parseInt(o.textContent) + +n)); o.textContent = v + " %"; clearTimeout(S.tt); S.tt = setTimeout(() => run(async () => { S.state.trip = await api("trip/soc", "POST", { soc: v }); render(); toast("Akkustand übernommen"); }), 1200); },
   charge: (id) => chargeSheet(id), csave: (id, b) => run(async () => { S.charges = await api("charges/" + id, "PATCH", { place: $("#cp").value.trim(), kwh_in: num("#ck"), ct: num("#cc") }); closeSheet(); vLaden(); load(); }, b), cdel: (id, b) => run(async () => { S.charges = await api("charges/" + id, "PATCH", { delete: true }); closeSheet(); vLaden(); load(); toast("Gelöscht"); }, b),
@@ -434,7 +442,7 @@ const ACT = {
   tar: (i) => tarSheet(+i), tsave: (i, b) => run(async () => { const t = [...S.settings.settings.tariffs], n = { ...(t[i] || {}), match: $("#g1").value.trim(), ct: num("#g2"), label: $("#g3").value.trim() }; if (+i < 0) t.unshift(n); else t[i] = n; await save({ tariffs: t }); setSheet("tariffs"); }, b), tdel: (i) => run(async () => { await save({ tariffs: S.settings.settings.tariffs.filter((_, k) => k !== +i) }, "Gelöscht"); setSheet("tariffs"); }),
   logout: () => { const t = store.get("ioniq_auth"); if (t) fetch("/auth/revoke", { method: "POST", body: new URLSearchParams({ token: t.refresh }) }).catch(() => {}); store.set("ioniq_auth", null); welcome(); },
 };
-document.addEventListener("click", (e) => { const b = e.target.closest("[data-do],[data-tab]"); if (!b) return; if (b.dataset.tab) { closeSheet(); show(b.dataset.tab); } else ACT[b.dataset.do]?.(b.dataset.arg, b); });
+document.addEventListener("click", (e) => { const a = e.target.closest("a[target=_blank]"); if (a && inApp && host()) { e.preventDefault(); return leave(a.href); } const b = e.target.closest("[data-do],[data-tab]"); if (!b) return; if (b.dataset.tab) { closeSheet(); show(b.dataset.tab); } else ACT[b.dataset.do]?.(b.dataset.arg, b); });
 async function load() {
   try { S.state = await api("state"); S.offline = false; store.set("ioniq_last", S.state); }
   catch (e) { const old = S.state || store.get("ioniq_last"); if (e instanceof Login || !old) throw e; const m = Math.round((Date.now() / 1000 - old.now) / 60); S.state = { ...old, now: old.now, trip: old.trip }; S.offline = m; }
