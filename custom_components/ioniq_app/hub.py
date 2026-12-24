@@ -54,6 +54,13 @@ class Hub:
     def start(self, entry):
         entry.async_on_unload(async_track_time_interval(self.hass, self._tick, timedelta(seconds=30)))
         entry.async_on_unload(self._unwatch)
+        entry.async_on_unload(self.hass.bus.async_listen("mobile_app_notification_action", self._answered))
+
+    @callback
+    def _answered(self, event):
+        """Knopf in einer Mitteilung."""
+        if self.agenda.answer(event.data.get("action")):
+            self.side(self.agenda, "Termine")
 
     async def _tick(self, _now=None):
         self.side(self.fuel, "Tankpreise")
@@ -127,13 +134,15 @@ class Hub:
             limit = now["limit_ac"] or 0
             if now["plugged"] is not False or now["soc"] >= limit - 1:
                 rest = self.car.consumption()["range_mixed"]
-                await self.trip.push("Ioniq geladen", f"{now['soc']:.0f} %, reicht für rund {rest} km.", tag="charged", channel="Ioniq Laden")
+                await self.trip.push("Ioniq geladen", f"{now['soc']:.0f} %, reicht für rund {rest} km.", tag="charged", channel="Ioniq Laden", icon="mdi:battery-check", path="/ioniq-app")
         low = n["low_soc"]
         if low and now["soc"] <= low and not now["charging"] and not now["plugged"]:
             if not sent.get("low") and not self.trip.active:
                 sent["low"] = int(time.time())
                 rest = self.car.consumption()["range_mixed"]
-                await self.trip.push("Akku fast leer", f"Noch {now['soc']:.0f} %, rund {rest} km.", tag="low", channel="Ioniq Laden")
+                best = self.chargers.best()
+                tip = f" Beste Säule: {best['name']}, {best['ct']:.0f} ct, {best['km']:.0f} km." if best else ""
+                await self.trip.push("Akku fast leer", f"Noch {now['soc']:.0f} %, rund {rest} km.{tip}", tag="low", channel="Ioniq Laden", icon="mdi:battery-alert-variant-outline", path="/ioniq-app#laden")
         elif now["soc"] > low + 5 or now["charging"]:
             sent.pop("low", None)
         if sent != old:

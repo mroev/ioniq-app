@@ -19,6 +19,8 @@ EVERY_S = 600        # so oft Kalender und Strecken
 LIVE_S = 420         # und so oft, wenn die Abfahrt näher rückt
 CLOSE_S = 5400       # ab anderthalb Stunden vorher zählt der Verkehr von jetzt
 SOON_S = 3 * 3600    # so kurz vorher beginnt die Fahrt dort, wo ich gerade bin
+NIGHT_S = 15 * 3600  # und nachts auswärts gilt das bis zum nächsten Mittag
+SKIP_ACTION = "IONIQ_NOT_BY_CAR"
 BREAK_S = 4 * 3600   # so lange Pausen zwischen zwei Terminen führen über zu Hause
 NEAR_M = 1200        # dahin geht man zu Fuß
 FAR_M = 900_000
@@ -135,6 +137,7 @@ class Agenda:
     async def _chain(self, found, home, here, now, skipped):
         """Wege in der richtigen Reihenfolge: von zu Hause zum ersten Termin, von dort zum nächsten und am Ende zurück."""
         rows, ways, last = [], [], None  # last: Zeile, an deren Ort das Auto gerade steht
+        away = here and not here.get("home") and not 6 <= local(now).hour < 21
         soc = (self.car.state or {}).get("soc")
         level = soc
 
@@ -152,11 +155,11 @@ class Agenda:
             last = None
 
         for e in found:
-            if last and (local(last["start"]).date() != local(e["start"]).date() or e["start"] - last["end"] >= BREAK_S):
+            if last and e["start"] - last["end"] >= BREAK_S:
                 await back()
             if last:
                 origin, name = last, last["title"]
-            elif here and e["start"] - now < SOON_S:
+            elif here and e["start"] - now < (NIGHT_S if away else SOON_S):
                 origin, name = here, "Zuhause" if here.get("home") else "deinem Standort"
             elif home:
                 origin, name = home, "Zuhause"
@@ -275,6 +278,21 @@ class Agenda:
 
     # ---------- Mitteilungen ----------
 
+    def ignore(self, title, on=True):
+        """Zu Terminen mit diesem Titel fahre ich nicht mit dem Auto."""
+        rest = [x for x in self.s["ignore"] if x.lower() != title.lower()]
+        self.store.update_settings({"agenda": {"ignore": (rest + [title])[-40:] if on else rest}})
+        self._next = 0.0
+
+    def answer(self, action):
+        """Knopf in der Mitteilung. Rückgabe: ob er gemeint war."""
+        title = self.store.get("agenda_told")
+        if action != SKIP_ACTION or not title:
+            return False
+        self.store.drop("agenda_told")
+        self.ignore(title)
+        return True
+
     def _moving(self, now):
         """Schon unterwegs? Dann braucht niemand eine Erinnerung ans Losfahren."""
         here = self.chargers.here()
@@ -283,23 +301,26 @@ class Agenda:
         return bool(self._trail) and dist(self._trail[0][1:], self._trail[-1][1:]) > 800
 
     async def _remind(self, now):
-        moving, row = self._moving(now), self.next(now)
-        old = self.store.get("agenda_sent", {})
+        moving, old = self._moving(now), self.store.get("agenda_sent", {})
         sent = {k: v for k, v in old.items() if now - v < 3 * 86400}
-        if self.s["leave"] and row and row["id"] not in sent and row["leave"] - self.s["lead_min"] * 60 <= now and not self.trip.active:
+        due = [r for r in self.rows if r["start"] > now and r["id"] not in sent and r["leave"] - self.s["lead_min"] * 60 <= now]
+        if self.s["leave"] and due and not self.trip.active:
+            row = due[0]
             here = self.chargers.here()
             if now - row["leave"] > LATE_S or here and dist((here["lat"], here["lon"]), (row["lat"], row["lon"])) < NEAR_M:
                 sent[row["id"]] = int(now)
             elif not moving:
                 sent[row["id"]] = int(now)
                 left = round((row["leave"] - now) / 60)
-                await self.trip.push(f"Losfahren in {left} min" if left >= 2 else "Jetzt losfahren", self.text(row), url=row["gmaps"], tag="leave", channel="Ioniq Termine")
+                self.store.put("agenda_told", row["title"][:79])
+                await self.trip.push(f"Losfahren in {left} min" if left >= 2 else "Jetzt losfahren", self.text(row), url=row["gmaps"], tag="leave", channel="Ioniq Termine", icon="mdi:clock-start",
+                                     actions=[(SKIP_ACTION, "Nicht mit dem Auto")])
         c, car = self.charge, self.car.state or {}
         if self.s["charge"] and c and 18 <= local(now).hour < 22 and c["by"] - now < 30 * 3600 and not car.get("plugged") and not car.get("charging") and "laden" + c["day"] not in sent:
             sent["laden" + c["day"]] = int(now)
             cheap = self.chargers.cheapest()
             await self.trip.push("Unterwegs laden einplanen" if c["over"] else "Heute noch laden", self.charge_text(now) + (f" Günstig in der Nähe: {cheap['name']}, {cheap['ct']:.0f} ct." if cheap else ""),
-                                 tag="agenda", channel="Ioniq Termine", path="/ioniq-app#route" if c["over"] else "/ioniq-app#laden")
+                                 tag="agenda", channel="Ioniq Termine", icon="mdi:battery-alert-variant-outline", path="/ioniq-app#route" if c["over"] else "/ioniq-app#laden")
         if sent != old:
             self.store.put("agenda_sent", sent)
 

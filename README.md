@@ -22,7 +22,7 @@ Ein Termin zählt, wenn er eine Uhrzeit und einen Ort hat. Online-Termine, Fußw
 
 Zum Suchen geht der Text im Feld „Ort“ an TomTom oder, ohne Schlüssel, an OpenStreetMap (Photon, Nominatim). Der Titel des Termins bleibt in Home Assistant.
 
-Zwei Mitteilungen gehören dazu, beide abschaltbar: kurz vor der Abfahrt mit Link zu Google Maps und abends, wenn der Akku für den nächsten Tag nicht reicht und das Auto nicht angesteckt ist.
+Zwei Mitteilungen gehören dazu, beide abschaltbar: kurz vor der Abfahrt mit Link zu Google Maps und einem Knopf „Nicht mit dem Auto“, der den Titel künftig ausnimmt, und abends, wenn der Akku für den nächsten Tag nicht reicht und das Auto nicht angesteckt ist.
 
 ## Android Auto
 

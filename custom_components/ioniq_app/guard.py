@@ -43,7 +43,7 @@ class Guard:
             elif self.s["notify"]:
                 text = "Bitte in Home Assistant neu anmelden." if one["why"] == "login" else f"Seit {self.age(one, now)} kommt nichts mehr. {one['tries']}-mal neu gestartet, ohne Erfolg."
                 await self.trip.push(f"{one['name']}: {'Anmeldung abgelaufen' if one['why'] == 'login' else 'keine Daten'}", text,
-                                     path=f"/config/integrations/integration/{one['domain']}", tag="guard-" + one["domain"], channel="Verbindungen")
+                                     path=f"/config/integrations/integration/{one['domain']}", tag="guard-" + one["domain"], channel="Verbindungen", icon="mdi:lan-disconnect")
         return before != {k: (v["why"], v["tries"]) for k, v in self.bad.items()}
 
     def judge(self, entries, now, quiet=False):

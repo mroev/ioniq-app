@@ -118,11 +118,10 @@ async def state(hub, _request, _rest, _body):
 
 async def agenda(hub, _request, rest, body):
     if rest and rest[0] == "ignore":  # „Dahin fahre ich nicht mit dem Auto“ und zurück
-        title, old = str(body.get("title") or "")[:79], hub.agenda.s["ignore"]
+        title = str(body.get("title") or "")[:79]
         if not title:
             raise Bad("Titel fehlt")
-        rest_ = [x for x in old if x.lower() != title.lower()]
-        hub.store.update_settings({"agenda": {"ignore": (rest_ + [title])[-40:] if body.get("on") is not False else rest_}})
+        hub.agenda.ignore(title, body.get("on") is not False)
     if body or rest:
         await hub.run(hub.agenda, "Termine", force=True)
     s = hub.agenda.s

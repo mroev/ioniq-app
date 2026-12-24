@@ -101,7 +101,8 @@ function show(tab, keep) {
   if (!embedded) history.replaceState(null, "", "#" + tab);
   render();
 }
-const render = () => { $("#tabs [data-tab=mehr]").classList.toggle("dot", !!(S.state?.update || S.state?.links?.bad.length)); return VIEW[S.tab](); };
+const badge = () => $("#tabs [data-tab=mehr]").classList.toggle("dot", !!(S.state?.update || S.state?.links?.bad.length)); // etwas zu tun unter Mehr
+const render = () => { badge(); return VIEW[S.tab](); };
 const VIEW = { auto: () => vAuto(), route: () => vRoute(), laden: () => vLaden(), mehr: () => vMehr() };
 const put = (html) => { $("#view").innerHTML = html; };
 function sheet(title, html) { $("#sheet").innerHTML = `<div class="grab"></div><div class="head"><h2 id="sheettitle">${title}</h2><button class="x" data-do="close" aria-label="Schließen">${ic.x}</button></div>${html}`; $("#sheet").hidden = $("#scrim").hidden = false; $("#sheet").scrollTop = 0; $("#sheet .x").focus({ preventScroll: true }); }
@@ -470,7 +471,7 @@ const EXTRA = { guard: () => guardSheet(), pack: () => packSheet(), update: () =
 function guardSheet(check) {
   sheet("Verbindungen", loading()); run(async () => {
     const g = await api(check ? "links/check" : "links", check ? "POST" : "GET", check ? {} : undefined); if ($("#sheet").hidden) return;
-    if (S.state) S.state.links = { bad: g.bad.map((b) => b.name), fine: g.fine };
+    if (S.state) { S.state.links = { bad: g.bad.map((b) => b.name), fine: g.fine }; badge(); }
     sheet("Verbindungen", `${g.bad.length ? `<div class="list">${g.bad.map((b) => `<button class="row" data-do="page" data-arg="/config/integrations/integration/${esc(b.domain)}"><span class="tx">${esc(b.name)}<small>${esc(b.why)} seit ${esc(b.age)}${b.tries ? `, ${b.tries}-mal neu gestartet` : ""}</small></span><span class="pill full">gestört</span><span class="go">${ic.go}</span></button>`).join("")}</div>` : `<section class="card">${cap(ic.check, g.on ? "Alles läuft" : "Ausgeschaltet", g.on ? "green" : "teal")}<p class="note">${g.on ? (g.fine ? `${g.fine} Verbindungen liefern Werte.` : "Die erste Prüfung kommt eine Viertelstunde nach dem Start von Home Assistant.") : ""}</p></section>`}
     <div class="list" style="margin-top:.75rem">${swi("guard.on", g.on, "Selbst neu starten", "Dienste aus dem Internet, die eine halbe Stunde nichts liefern")}${swi("guard.notify", g.notify, "Bescheid sagen", "Nach drei Stunden, oder wenn eine Anmeldung abläuft")}</div><button class="btn" style="margin-top:.75rem" data-do="guardcheck">Jetzt prüfen</button>`);
   });
@@ -478,7 +479,7 @@ function guardSheet(check) {
 function updateSheet(check) {
   sheet("Version", loading()); run(async () => {
     const u = await api(check ? "update/check" : "update", check ? "POST" : "GET", check ? {} : undefined); if ($("#sheet").hidden) return;
-    if (S.state) S.state.update = u.available; S.up = u;
+    if (S.state) { S.state.update = u.available; badge(); } S.up = u;
     sheet("Version", `<section class="card"><div class="big">${esc(u.available || u.version)}</div><p class="note">${u.available ? `ist da, installiert ist ${esc(u.version)}` : u.latest ? "ist die neueste Fassung" : "ist installiert"}</p></section>${u.available ? (u.driving ? `<div class="hint">Gerade läuft eine Fahrt. Danach lässt sich die neue Fassung installieren.</div>` : `<button class="btn main" style="margin-top:.75rem" data-do="install">${ic.down}Installieren</button><p class="foot">Home Assistant startet dabei neu, das dauert etwa eine Minute.</p>`) : `<button class="btn" style="margin-top:.75rem" data-do="updatecheck">Nach Update suchen</button>`}`);
   });
 }
