@@ -1,0 +1,47 @@
+# Fragen an den Sprachassistenten. Die App legt diese Datei unter custom_sentences/de ab und schreibt sie bei jedem Update neu.
+language: de
+intents:
+  IoniqCheapCharger:
+    data:
+      - sentences:
+          - "wo (kann|soll) ich [gerade|jetzt|hier] [am] (günstig|günstigsten|billig|billigsten) laden"
+          - "wo (lade|lad) ich [gerade|jetzt|hier] [am] (günstig|günstigsten|billig|billigsten)"
+          - "[wo ist] [die] (günstigste|billigste) (ladesäule|säule) [in der nähe]"
+  IoniqBestCharger:
+    data:
+      - sentences:
+          - "wo (kann|soll) ich [gerade|jetzt|hier] [am besten] laden"
+          - "wo ist die (beste|nächste) (ladesäule|säule)"
+  IoniqReach:
+    data:
+      - sentences:
+          - "(reicht|langt) (der akku|mein akku|die reichweite|das) [noch] (bis nach|bis zum|bis zur|bis|nach|für) {ort}"
+          - "(komme|komm) ich [noch] [ohne laden] (bis nach|bis zum|bis zur|bis|nach|zum|zur) {ort}"
+          - "schaffe ich es [noch] [ohne laden] (bis nach|bis zum|bis zur|bis|nach|zum|zur) {ort}"
+  IoniqLeave:
+    data:
+      - sentences:
+          - "wann (muss|soll|sollte) ich [heute|morgen] (los|losfahren|los fahren)"
+          - "wann (muss|soll|sollte) ich zum [nächsten] termin [los|losfahren|los fahren]"
+  IoniqBattery:
+    data:
+      - sentences:
+          - "wie voll ist (mein auto|das auto|der ioniq|der akku) [vom auto|vom ioniq]"
+          - "wie weit komme ich [noch] [mit dem auto|mit dem ioniq]"
+          - "wie viel (akku|reichweite|prozent) hat (mein auto|das auto|der ioniq) [noch]"
+  IoniqDriven:
+    data:
+      - sentences:
+          - "wie (viel|viele) (kilometer|km) bin ich {zeitraum} gefahren"
+          - "wie weit bin ich {zeitraum} gefahren"
+lists:
+  ort:
+    wildcard: true
+  zeitraum:
+    values:
+      - in: "heute"
+        out: "heute"
+      - in: "(diese|in dieser) woche"
+        out: "woche"
+      - in: "(diesen|in diesem) monat"
+        out: "monat"

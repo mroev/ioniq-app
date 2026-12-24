@@ -393,13 +393,14 @@ class Trip:
     def phone(self):
         return (self.car.phone() or {}).get("id")
 
-    async def push(self, title, text, url=None, tag="ioniq", channel="Ioniq Route"):
+    async def push(self, title, text, url=None, tag="ioniq", channel="Ioniq Route", path="/ioniq-app#route"):
+        """url öffnet eine andere App, path eine Seite in Home Assistant."""
         phone = self.phone()
         self.store.log("push", f"{title}: {text}")
         if not phone:
             return False
         data = {"tag": "ioniq-" + tag, "channel": channel, "importance": "high", "car_ui": self.store.settings["notify"]["car_ui"], "notification_icon": "mdi:ev-station",
-                "clickAction": url or self.bridge.app_url + "/#route"}
+                "clickAction": url or path}
         if url:
             data["actions"] = [{"action": "URI", "title": "Route öffnen", "uri": url}]
         try:

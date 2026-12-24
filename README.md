@@ -10,8 +10,42 @@ Privates Projekt, steht in keiner Verbindung zu Hyundai.
 - **Route:** Ladestopps nach Akkustand, Tempo, Wetter, Ladekurve und echtem Preis, mit Vergleich von empfohlener, günstigster und schnellster Lösung, allen Säulen am Weg und Übergabe an Google Maps
 - **Fahrt:** rechnet den Akku mit, erkennt Mehrverbrauch und Abweichungen, plant neu und schickt eine Mitteilung
 - **Laden:** Säulen in der Nähe auf Karte und Liste mit Preis, freien Plätzen, Öffnungszeit und den Kosten bis zum Ladeziel, dazu das Protokoll mit Energie und Kosten je Ladung
+- **Termine:** liest Termine mit Ort aus den Kalendern von Home Assistant und rechnet mit Verkehr, Wetter und Akku aus, wann es losgeht, ob ein Ladestopp nötig ist und ob der Akku für den Tag reicht
+- **Fahrten:** Fahrtenbuch aus Kilometerstand, Akku und Standort, mit Verbrauch und Kosten je Fahrt, Woche und Monat
 - **Leasing:** erlaubte gegen gefahrene Kilometer, Prognose bis zum Vertragsende
+- **Verbindungen:** startet Integrationen neu, deren Dienst im Internet nichts mehr liefert, und sagt Bescheid, wenn das nicht hilft oder eine Anmeldung abläuft
 - **Tankpreise:** alle Tankstellen im Umkreis von bis zu 25 km als Sensoren für Karte und Liste, unterwegs um das Handy statt um das Zuhause. Braucht einen eigenen, kostenlosen Schlüssel von [Tankerkönig](https://onboarding.tankerkoenig.de), Eingabe in der App unter „Mehr“ → „Tankpreise“
+
+## Termine
+
+Ein Termin zählt, wenn er eine Uhrzeit und einen Ort hat. Online-Termine, Fußwege und Titel wie „Radtour“ oder „Zug nach …“ fallen weg, weitere lassen sich in der App ausnehmen. Mehrere Termine am Tag werden zu einer Runde, mit langer Pause dazwischen geht es über zu Hause.
+
+Zum Suchen geht der Text im Feld „Ort“ an TomTom oder, ohne Schlüssel, an OpenStreetMap (Photon, Nominatim). Der Titel des Termins bleibt in Home Assistant.
+
+Zwei Mitteilungen gehören dazu, beide abschaltbar: kurz vor der Abfahrt mit Link zu Google Maps und abends, wenn der Akku für den nächsten Tag nicht reicht und das Auto nicht angesteckt ist.
+
+## Android Auto
+
+Die Sensoren `Ziel: beste Säule`, `Ziel: günstigste Säule` und `Ziel: nächster Termin` haben Koordinaten. Die App von Home Assistant zeigt sie in Android Auto unter „Navigation“, Antippen startet die Navigation.
+
+## Fragen an den Assistenten
+
+Der eingebaute Assistent von Home Assistant versteht auf Deutsch zum Beispiel: „Wo kann ich günstig laden?“, „Reicht der Akku bis Hamburg?“, „Wann muss ich los?“, „Wie weit komme ich noch?“, „Wie viele Kilometer bin ich diese Woche gefahren?“. Die Sätze liegen in `custom_sentences/de/ioniq_app.yaml` und werden bei jedem Update neu geschrieben.
+
+## Update und Pakete
+
+Unter „Mehr“ → „Version“ zeigt die App eine neue Fassung an und installiert sie auf Knopfdruck über den Marketplace, mit Prüfung der Konfiguration und Neustart.
+
+Unter „Mehr“ → „Paket einspielen“ lassen sich Dashboards und Automationen aus einer Datei übernehmen. Die App zeigt vorher, was sich ändert, lässt selbst Geändertes stehen und kann den alten Stand zurückholen. Beides braucht ein Administrator-Konto. Aufbau der Datei, `base` ist der Stand, auf dem die Änderung aufbaut:
+
+```json
+{
+  "ioniq_paket": 1,
+  "name": "Mein Paket",
+  "dashboards": {"mein-dashboard": {"title": "Zuhause", "icon": "mdi:home", "config": {"views": []}, "base": null}},
+  "automations": {"meine_automation": {"config": {"alias": "…", "triggers": [], "actions": []}, "base": null}}
+}
+```
 
 ## Aussehen für Dashboards
 
@@ -72,6 +106,10 @@ Ohne Schlüssel nutzt die App außerdem OSRM, OpenStreetMap (Overpass, Photon) u
 
 - `Laden am günstigsten`: niedrigster Preis eines offenen Schnellladers im Umkreis von 15 km, mit Betreiber, Adresse und Entfernung
 - `Schnelllader offen`: Anzahl, im Attribut `stations` die Liste für Karte und Dashboards
+- `Losfahren`: Abfahrtszeit zum nächsten Termin, dazu Titel, Ort, Dauer, Stau und Akku bei Ankunft
+- `Laden nötig`: an, wenn der Akku für die Termine der nächsten zwei Tage nicht reicht, mit dem nötigen Ladestand
+- `Gefahren heute`, `Gefahren in der Woche`, `Gefahren im Monat`: aus dem Kilometerstand
+- `Verbindungen gestört`: Anzahl, im Attribut `list` die Namen
 
 ## Karte mit Nadeln
 

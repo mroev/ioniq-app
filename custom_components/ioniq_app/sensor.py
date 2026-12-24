@@ -4,11 +4,12 @@ import datetime as dt
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 
+from .agenda import clock_text
 from .entity import IoniqEntity
 from .fuel import KINDS
 from .opendata import CREDIT
 
-M, T = SensorStateClass.MEASUREMENT, SensorStateClass.TOTAL
+M, T, UP = SensorStateClass.MEASUREMENT, SensorStateClass.TOTAL, SensorStateClass.TOTAL_INCREASING
 
 
 def lease(key):
@@ -44,6 +45,9 @@ SENSORS = (
     ("range_mixed", "Reichweite Alltag", usage("range_mixed"), "km", SensorDeviceClass.DISTANCE, M, "mdi:map-marker-distance", 0),
     ("range_motorway", "Reichweite Autobahn", usage("range_motorway"), "km", SensorDeviceClass.DISTANCE, M, "mdi:highway", 0),
     ("per100", "Verbrauch 30 Tage", usage("per100"), "kWh/100km", None, M, "mdi:leaf", 1),
+    ("km_today", "Gefahren heute", lambda h: h.journal.today(), "km", SensorDeviceClass.DISTANCE, UP, "mdi:counter", 0),
+    ("km_week", "Gefahren in der Woche", lambda h: h.journal.week(), "km", SensorDeviceClass.DISTANCE, UP, "mdi:counter", 0),
+    ("km_month", "Gefahren im Monat", lambda h: h.journal.month(), "km", SensorDeviceClass.DISTANCE, UP, "mdi:counter", 0),
     ("cost_month", "Ladekosten im Monat", month("euro"), "EUR", SensorDeviceClass.MONETARY, T, "mdi:cash", 2),
     ("energy_month", "Geladen im Monat", month("kwh"), "kWh", SensorDeviceClass.ENERGY, T, "mdi:ev-station", 1),
     ("trip_stop", "Nächster Ladestopp", stop("name"), None, None, None, "mdi:ev-station", None),
@@ -56,7 +60,8 @@ SENSORS = (
 async def async_setup_entry(hass, entry, async_add_entities):
     hub = entry.runtime_data
     async_add_entities([*(IoniqSensor(hub, entry.entry_id, *row) for row in SENSORS), *(PriceSensor(hub, entry.entry_id, k, n) for k, n in KINDS.items()),
-                        StationSensor(hub, entry.entry_id), ChargerPriceSensor(hub, entry.entry_id), ChargerSensor(hub, entry.entry_id)])
+                        StationSensor(hub, entry.entry_id), ChargerPriceSensor(hub, entry.entry_id), ChargerSensor(hub, entry.entry_id), LeaveSensor(hub, entry.entry_id),
+                        LinkSensor(hub, entry.entry_id), *(TargetSensor(hub, entry.entry_id, *row) for row in TARGETS)])
 
 
 class IoniqSensor(IoniqEntity, SensorEntity):
@@ -129,3 +134,63 @@ class ChargerSensor(IoniqSensor):
         c = self.hub.chargers
         keep = ("name", "addr", "lat", "lon", "kw", "count", "ct", "how", "sure", "km", "min", "eur")
         return {"stations": [{k: r[k] for k in keep} | {"open": r["open"][0] == 2} for r in c.rows[:60]], "updated": dt.datetime.fromtimestamp(c.ts, dt.UTC).isoformat() if c.ts else None, "near": c.at, "credit": CREDIT}
+
+
+class LeaveSensor(IoniqSensor):
+    """Wann ich zum nächsten Termin losfahren muss."""
+
+    _unrecorded_attributes = frozenset({"text", "url", "place", "km", "minutes", "delay", "charging", "soc"})
+
+    def __init__(self, hub, entry_id):
+        super().__init__(hub, entry_id, "leave", "Losfahren", self._leave, None, SensorDeviceClass.TIMESTAMP, None, "mdi:clock-start", None)
+
+    @staticmethod
+    def _leave(h):
+        row = h.agenda.next()
+        return dt.datetime.fromtimestamp(row["leave"], dt.UTC).replace(second=0, microsecond=0) if row else None
+
+    @property
+    def extra_state_attributes(self):
+        row = self.hub.agenda.next()
+        return {"title": row["title"], "start": dt.datetime.fromtimestamp(row["start"], dt.UTC).isoformat(), "place": row["place"], "km": row["km"], "minutes": row["min"], "delay": row["delay"],
+                "charging": row["charge_min"], "soc": row["soc1"], "url": row["gmaps"], "text": self.hub.agenda.text(row)} if row else None
+
+
+class LinkSensor(IoniqSensor):
+    """Verbindungen, die gerade nichts liefern."""
+
+    _unrecorded_attributes = frozenset({"list", "fine"})
+
+    def __init__(self, hub, entry_id):
+        super().__init__(hub, entry_id, "links", "Verbindungen gestört", lambda h: len(h.guard.bad), None, None, M, "mdi:lan-disconnect", 0)
+
+    @property
+    def extra_state_attributes(self):
+        v = self.hub.guard.view()
+        return {"fine": v["fine"], "list": v["bad"]}
+
+
+def charger_text(r):
+    return f"{r['name']}, {r['ct']:.0f} ct, {r['km']:.0f} km"[:250]
+
+
+TARGETS = (
+    ("target_best", "Ziel: beste Säule", lambda h: h.chargers.best(), charger_text, "mdi:ev-station"),
+    ("target_cheap", "Ziel: günstigste Säule", lambda h: h.chargers.cheapest(), charger_text, "mdi:ev-station"),
+    ("target_next", "Ziel: nächster Termin", lambda h: h.agenda.next(), lambda r: f"{r['title'][:200]}, los um {clock_text(r['leave'])}", "mdi:calendar-clock"),
+)
+
+
+class TargetSensor(IoniqSensor):
+    """Ort zum Hinfahren. Android Auto zeigt unter Navigation alle Sensoren mit Koordinaten und startet beim Antippen die Navigation."""
+
+    _unrecorded_attributes = frozenset({"latitude", "longitude", "address"})
+
+    def __init__(self, hub, entry_id, key, name, pick, text, icon):
+        super().__init__(hub, entry_id, key, name, lambda h: text(pick(h)) if pick(h) else None, None, None, None, icon, None)
+        self._pick = pick
+
+    @property
+    def extra_state_attributes(self):
+        r = self._pick(self.hub)
+        return {"latitude": r["lat"], "longitude": r["lon"], "address": r.get("addr") or r.get("text") or ""} if r else None

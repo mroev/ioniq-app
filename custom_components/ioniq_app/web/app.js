@@ -8,7 +8,8 @@ const S = { tab: "auto", state: null, plan: null, shown: null, from: null, to: n
 // ---------- Hilfen ----------
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const nf = (n, d = 0) => (n == null || Number.isNaN(+n) ? "–" : (+n).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
-const eur = (n) => (n == null ? "–" : nf(n, 2) + " €");
+const eur = (n) => (n == null ? "–" : nf(n, 2) + "\u00a0€");
+const firm = (t) => esc(t).replace(/(\d) (%|km|ct|min|Uhr)/g, "$1\u00a0$2"); // Zahl und Einheit bleiben in einer Zeile
 const clock = (t) => new Date(t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 const day = (t) => { const d = new Date(t * 1000), n = new Date(), y = new Date(n - 864e5); return d.toDateString() === n.toDateString() ? "Heute" : d.toDateString() === y.toDateString() ? "Gestern" : d.toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "short" }); };
 const dur = (m) => { m = Math.max(0, Math.round(m)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`; };
@@ -22,6 +23,7 @@ const ic = {
   fuel: I('<path d="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 4 0v-6.998a2 2 0 0 0-.59-1.42L18 5M14 21V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v16M2 21h13M3 9h11"/>'),
   star: I('<path d="m12 3.500 2.600 5.400 5.900.8-4.300 4.100 1 5.900L12 16.900l-5.200 2.800 1-5.900L3.500 9.700l5.900-.8z"/>'), ban: I('<circle cx="12" cy="12" r="8.500"/><path d="m6 6 12 12"/>'), clock: I('<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3 2"/>'), reload: I('<path d="M20 11a8 8 0 0 0-14.500-4L3 9.500M3 4.500v5h5M4 13a8 8 0 0 0 14.500 4L21 14.500M21 19.500v-5h-5"/>'),
   doc: I('<path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/>'), key: I('<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l3 3"/>'), check: I('<path d="m5 12 5 5 9-10"/>'), loc: I('<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7.500"/><path d="M12 2v2.500M12 19.500V22M2 12h2.500M19.500 12H22"/>'), work: I('<rect x="4" y="8" width="16" height="11" rx="2"/><path d="M9 8V5h6v3"/>'),
+  cal: I('<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8.500 3v4M15.500 3v4"/>'), link: I('<path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/>'), down: I('<path d="M12 4v11M7.500 11 12 15.500 16.500 11M5 20h14"/>'), book: I('<path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h10"/>'), box: I('<path d="m4 8 8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/>'),
 };
 let toastT; const toast = (t) => { const e = $("#toast"); e.textContent = t; e.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove("on"), 3400); };
 
@@ -51,18 +53,36 @@ function login() {
   const state = crypto.randomUUID(); sessionStorage.setItem("ioniq_state", state);
   location.href = "/auth/authorize?" + new URLSearchParams({ response_type: "code", client_id: CLIENT, redirect_uri: CLIENT, state });
 }
-async function api(path, method = "GET", body) {
+const api = (path, method, body) => rest("ioniq_app/" + path, method, body);
+async function rest(path, method = "GET", body) {
   for (const again of [false, true]) {
     let r;
-    try { r = await fetch("/api/ioniq_app/" + path, { method, headers: { Authorization: "Bearer " + (await token(again)), ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined }); }
+    try { r = await fetch("/api/" + path, { method, headers: { Authorization: "Bearer " + (await token(again)), ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined }); }
     catch (e) { if (e instanceof Login) throw e; throw new Error("Keine Verbindung zu Home Assistant"); }
     if (r.status === 401 && !again) continue;
     if (r.status === 401) { store.set("ioniq_auth", null); throw new Login(); }
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.message || "Das hat nicht geklappt");
+    if (!r.ok) throw Object.assign(new Error(d.message || "Das hat nicht geklappt"), { status: r.status });
     return d;
   }
 }
+/* Befehle direkt an Home Assistant, mit den Rechten des angemeldeten Kontos. Eingebettet über die äußere Seite, sonst über eine eigene Leitung */
+let wire;
+async function ws(type, extra = {}) {
+  const w = host();
+  const fail = (e) => { throw Object.assign(new Error(e?.code === "unauthorized" ? "Dafür braucht es ein Administrator-Konto" : e?.message || "Home Assistant hat abgelehnt"), { code: e?.code }); };
+  if (w) return w.document.querySelector("home-assistant").hass.callWS({ type, ...extra }).catch(fail);
+  wire ??= (async () => {
+    const access = await token(), s = new WebSocket(location.origin.replace(/^http/, "ws") + "/api/websocket"), wait = new Map(); let id = 0;
+    s.onclose = () => { wire = null; for (const p of wait.values()) p.no({ message: "Keine Verbindung zu Home Assistant" }); };
+    await new Promise((ok, no) => { s.onerror = () => no(new Error("Keine Verbindung zu Home Assistant")); s.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === "auth_required") s.send(JSON.stringify({ type: "auth", access_token: access })); else if (m.type === "auth_ok") ok(); else no(new Login()); }; });
+    s.onmessage = (e) => { const m = JSON.parse(e.data), p = wait.get(m.id); if (!p || m.type !== "result") return; wait.delete(m.id); m.success ? p.ok(m.result) : p.no(m.error); };
+    return (t, x) => new Promise((ok, no) => { wait.set(++id, { ok, no }); s.send(JSON.stringify({ id, type: t, ...x })); });
+  })().catch((e) => { wire = null; throw e; });
+  return (await wire)(type, extra).catch(fail);
+}
+/* Andere Seite in Home Assistant öffnen */
+function go(path) { const w = host(); if (!w) { location.href = path; return; } w.history.pushState(null, "", path); w.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } })); }
 const calm = () => (matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth");
 const run = async (job, btn) => { if (btn) btn.disabled = true; try { return await job(); } catch (e) { if (e instanceof Login) welcome(); else toast(e.message); } finally { if (btn) btn.disabled = false; } };
 
@@ -81,7 +101,8 @@ function show(tab, keep) {
   if (!embedded) history.replaceState(null, "", "#" + tab);
   render();
 }
-const render = () => ({ auto: vAuto, route: vRoute, laden: vLaden, mehr: vMehr })[S.tab]();
+const render = () => { $("#tabs [data-tab=mehr]").classList.toggle("dot", !!(S.state?.update || S.state?.links?.bad.length)); return VIEW[S.tab](); };
+const VIEW = { auto: () => vAuto(), route: () => vRoute(), laden: () => vLaden(), mehr: () => vMehr() };
 const put = (html) => { $("#view").innerHTML = html; };
 function sheet(title, html) { $("#sheet").innerHTML = `<div class="grab"></div><div class="head"><h2 id="sheettitle">${title}</h2><button class="x" data-do="close" aria-label="Schließen">${ic.x}</button></div>${html}`; $("#sheet").hidden = $("#scrim").hidden = false; $("#sheet").scrollTop = 0; $("#sheet .x").focus({ preventScroll: true }); }
 function closeSheet() { $("#sheet").hidden = $("#scrim").hidden = true; }
@@ -104,11 +125,49 @@ function vAuto() {
   <section class="card hero" style="margin-top:1rem"><div class="ring" role="img" aria-label="Akku ${soc == null ? "unbekannt" : Math.round(soc) + " Prozent"}"><svg viewBox="0 0 120 120"><circle class="bg" cx="60" cy="60" r="54"/><circle class="fg" cx="60" cy="60" r="54" stroke="${color}" stroke-dasharray="${len}" stroke-dashoffset="${len * (1 - (soc || 0) / 100)}"/></svg><b>${soc == null ? "–" : Math.round(soc)}<span>Prozent</span></b></div>
   <div class="facts"><div><strong>${nf(u.range_mixed)} km</strong><span>im Alltag, dein Verbrauch</span></div><div><strong>${nf(u.range_motorway)} km</strong><span>auf der Autobahn</span></div><div><strong>${status}</strong><span>${c?.range ? `Auto zeigt ${nf(c.range)} km` : "Reichweite vom Auto fehlt"}</span></div></div></section>
   <div class="btns" style="margin-bottom:.75rem"><button class="btn main" data-tab="route">${ic.nav}Route planen</button><button class="btn" data-tab="laden">${ic.bolt}Laden</button></div>
+  ${t.active ? "" : agendaCard(d.agenda)}
   <div class="wide">${l ? leaseCard(l) : `<button class="card" data-do="set" data-arg="leasing">${cap(ic.doc, "Leasing", "teal", 1)}<p class="note">Startdatum und Kilometer eintragen, dann rechnet die App mit.</p></button>`}
-  <button class="card" data-do="log">${cap(ic.euro, "Laden im " + new Date().toLocaleDateString("de-DE", { month: "long" }), "pink", 1)}<div class="big">${eur(m.euro)}</div><p class="note">${nf(m.kwh, 1)} kWh in ${m.n} ${m.n === 1 ? "Ladung" : "Ladungen"}${m.kwh ? `, ${m.home} % zu Hause` : ""}</p></button></div>
+  <button class="card" data-do="log">${cap(ic.euro, "Laden im " + new Date().toLocaleDateString("de-DE", { month: "long" }), "pink", 1)}<div class="big">${eur(m.euro)}</div><p class="note">${nf(m.kwh, 1)} kWh in ${m.n} ${m.n === 1 ? "Ladung" : "Ladungen"}${m.kwh ? `, ${m.home} % zu Hause` : ""}</p></button>
+  ${d.km?.month != null ? `<button class="card" data-do="book">${cap(ic.book, "Fahrten", "blue", 1)}<div class="big">${nf(d.km.week)}<small>km diese Woche</small></div><p class="note">${nf(d.km.today)} km heute, ${nf(d.km.month)} km im ${new Date().toLocaleDateString("de-DE", { month: "long" })}</p></button>` : ""}</div>
   ${c ? `<section class="card" style="margin-top:.75rem">${cap(ic.lock, "Zustand", "blue")}<div class="car" style="margin-top:.8rem">${carSvg(c)}<div><h3>${c.locked == null ? "Schloss unbekannt" : c.locked ? "Verriegelt" : "Nicht verriegelt"}</h3><p class="note">${open.length ? esc(open.join(", ")) + " offen" : "Türen und Klappen zu"}</p>
   ${tyres.length ? `<div class="tyres" style="margin-top:.7rem">${[["fl", "vorn links"], ["fr", "vorn rechts"], ["rl", "hinten links"], ["rr", "hinten rechts"]].map(([k, n]) => `<div><strong>${nf(c.tyres[k], 1)}<span class="unit">bar</span></strong><div class="note" style="margin:0">${n}</div></div>`).join("")}</div>` : ""}</div></div>
   <p class="note" style="margin-top:.8rem">${[c.odo != null && nf(c.odo) + " km gefahren", c.temp != null && nf(c.temp, 1) + " °C draußen", c.limit_ac && `Ladelimit ${c.limit_ac} %`, c.climate && "Klima läuft"].filter(Boolean).join(" · ")}</p>${c.warnings ? `<div class="warnbox"><b>Hinweis vom Auto</b>${esc(c.warnings)}</div>` : ""}</section>` : ""}`);
+}
+
+// ---------- Termine ----------
+const facts = (n) => [dur(n.min), nf(n.km, n.km < 10 ? 1 : 0) + " km", n.delay >= 2 && `${n.delay} min Stau`, n.charge_min && `${n.charge_min} min Laden${n.stops.length ? " bei " + n.stops.map(esc).join(", ") : ""}`, n.soc1 != null && `Ankunft mit ${n.soc1} %`].filter(Boolean).join(" · ");
+const leaveText = (n) => (n.leave * 1000 < Date.now() + 6e4 ? "Jetzt los" : `${moment(n.leave)}<small>losfahren</small>`);
+function agendaCard(a) {
+  const n = a?.next, c = a?.charge;
+  return `${n ? `<button class="card" data-do="agenda" style="margin-bottom:.75rem">${cap(ic.cal, "Nächster Termin", "purple", 1)}<div class="big">${leaveText(n)}</div><p class="note"><b>${esc(n.title)}</b>, ${moment(n.start)} Uhr, ${esc(n.place)}</p><p class="note">${facts(n)}</p></button>` : ""}
+  ${c ? `<button class="card need" ${c.over ? 'data-do="agenda"' : 'data-tab="laden"'} style="margin-bottom:.75rem">${cap(ic.bolt, c.over ? "Unterwegs laden" : `Bis ${c.to} % laden`, "orange", 1)}<p class="note">${firm(c.text)}</p></button>` : ""}`;
+}
+function agendaSheet() {
+  sheet("Termine", loading()); run(async () => { S.agenda = await api("agenda"); if (!$("#sheet").hidden) agendaPaint(); });
+}
+function agendaPaint() {
+  const a = S.agenda, at = (t) => `${day2(t)}, ${clock(t)} Uhr`;
+  sheet("Termine", `${a.error ? `<div class="warnbox" style="margin:0 0 .75rem"><b>Nicht aktuell</b>${esc(a.error)}.</div>` : ""}${a.rows.length ? `<div class="list">${a.rows.map((n, i) => `<button class="row icon" data-do="agendaone" data-arg="${i}"><span class="ico" style="background:#9A3FC8">${ic.cal}</span><span class="tx">${esc(n.title)}<small>${at(n.start)}, ${esc(n.place)}</small></span><span class="val"><b>${clock(n.leave)}</b>los</span></button>`).join("")}</div>` : `<div class="hint" style="margin:0">${a.on ? "In den nächsten zwei Tagen steht kein Termin mit Ort im Kalender." : "Termine sind ausgeschaltet."}</div>`}
+  ${a.charge ? `<div class="hint">${firm(a.charge.text)}</div>` : ""}
+  ${a.skipped.length ? `<h2>Ohne Fahrt</h2><div class="list">${a.skipped.map((n, i) => `<div class="row"><span class="tx">${esc(n.title)}<small>${at(n.start)}, ${esc(n.why)}</small></span>${n.why.startsWith("von dir") ? `<button class="btn small" data-do="agendaback" data-arg="${i}">Einplanen</button>` : ""}</div>`).join("")}</div>` : ""}
+  <button class="btn" style="margin-top:.75rem" data-do="set" data-arg="agenda">Einstellungen</button>`);
+}
+const day2 = (t) => { const d = Math.round((new Date(t * 1000).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5); return d === 0 ? "Heute" : d === 1 ? "Morgen" : new Date(t * 1000).toLocaleDateString("de-DE", { weekday: "long" }); };
+function agendaOne(i) {
+  const n = S.agenda.rows[i], line = (k, v) => `<div class="row"><span class="tx">${k}</span><span class="val">${v}</span></div>`;
+  sheet(esc(n.title), `<p class="note" style="margin:-.5rem .25rem .9rem">${day2(n.start)}, ${clock(n.start)} Uhr, ${esc(n.text)}</p><section class="card"><div class="big">${leaveText(n)}</div><p class="note">Start: ${esc(n.from === "deinem Standort" ? "dein Standort" : n.from)}${n.rough ? ", Laden noch überschlagen" : ""}</p></section>
+  <div class="list" style="margin-top:.75rem">${line("Fahrt", `<b>${dur(n.min)}</b>${nf(n.km, n.km < 10 ? 1 : 0)} km`)}${n.delay >= 2 ? line("Stau", n.delay + " min") : ""}${n.charge_min ? line("Laden unterwegs", `<b>${n.charge_min} min</b>${n.stops.map(esc).join(", ")}`) : ""}${n.soc1 != null ? line("Akku am Ziel", n.soc1 + " %") : ""}${n.soc_back != null ? line("Wieder zu Hause", n.soc_back > 0 ? n.soc_back + " %" : "nur mit Laden") : ""}</div>
+  <div class="btns"><a class="btn main" style="text-decoration:none" href="${esc(n.gmaps)}" target="_blank" rel="noopener">${ic.nav}Google Maps</a><button class="btn" data-do="agendaroute" data-arg="${i}">${ic.route}Route planen</button></div><button class="btn red" style="margin-top:.6rem" data-do="agendaskip" data-arg="${i}">Dahin fahre ich nicht mit dem Auto</button><p class="foot">Gilt für alle Termine mit diesem Titel und lässt sich zurücknehmen.</p>`);
+}
+
+// ---------- Fahrtenbuch ----------
+function bookSheet() {
+  sheet("Fahrten", loading()); run(async () => {
+    const b = await api("journeys"); if ($("#sheet").hidden) return; let last = "";
+    const sum = (n, x) => `<section class="card">${cap(ic.road, n, "blue")}<div class="big">${nf(x.km)}<small>km</small></div><p class="note">${x.n} ${x.n === 1 ? "Fahrt" : "Fahrten"}${x.kwh ? `, ${eur(x.euro)}` : ""}${x.per100 ? `<br>${nf(x.per100, 1)} kWh/100 km` : ""}</p></section>`;
+    sheet("Fahrten", `<div class="grid">${sum("Diese Woche", b.week)}${sum(new Date().toLocaleDateString("de-DE", { month: "long" }), b.month)}</div>${b.months.length > 1 ? `<section class="card" style="margin-top:.75rem">${cap(ic.road, "Kilometer je Monat", "blue")}${bars(b.months.map((m) => ({ key: m.key, euro: m.km })), "Kilometer je Monat", "var(--c1)")}</section>` : ""}
+    ${b.running ? `<div class="hint">Gerade läuft eine Fahrt.</div>` : ""}${b.rows.length ? `<div class="list" style="margin-top:.75rem">${b.rows.map((r) => { const dd = day(r.end), first = dd !== last, known = (x) => x && x !== "Unterwegs" && x !== "Unbekannt", way = !known(r.from) && !known(r.to) ? "Fahrt" : r.from === r.to ? `Rundfahrt ab ${esc(r.from)}` : `${esc(r.from || "Unterwegs")} → ${esc(r.to || "Unterwegs")}`; last = dd; return `<div class="row"><span class="tx">${way}<small>${first ? dd + ", " : ""}bis ${clock(r.end)} · ${Math.round(r.soc0)} → ${Math.round(r.soc1)} %${r.euro ? ` · ${eur(r.euro)}` : ""}</small></span><span class="val"><b>${nf(r.km, r.km < 10 ? 1 : 0)} km</b>${r.per100 ? `<small>${nf(r.per100, 1)} kWh/100 km</small>` : ""}</span></div>`; }).join("")}</div><p class="foot">Aus Kilometerstand und Akku, der Strom kostet hier ${nf(b.ct)} ct je kWh im Akku. Kurze Stopps zwischen zwei Meldungen des Autos fallen nicht auf.</p>` : `<div class="hint">Die erste Fahrt landet hier von allein.</div>`}`);
+  });
 }
 function leaseCard(l) {
   if (l.driven == null) return `<section class="card">${cap(ic.doc, "Leasing", "teal")}<p class="note">Wartet auf den Kilometerstand.</p></section>`;
@@ -366,7 +425,7 @@ function vLog() {
   <div class="wide" style="margin-top:.75rem"><section class="card">${cap(ic.euro, "Kosten je Monat", "pink")}<div class="big">${eur(stats.month.euro)}</div><p class="note">diesen Monat${stats.month.ct ? `, im Schnitt ${nf(stats.month.ct)} ct je kWh` : ""}</p>${bars(stats.months)}</section><section class="card">${cap(ic.bolt, "Akku, 7 Tage", "green")}${socLine(S.history.points)}</section></div>
   <h2>Ladungen</h2>${rows.length ? `<div class="list">${rows.map((r) => { const dd = day(r.start), first = dd !== last; last = dd; return `<button class="row icon" data-do="charge" data-arg="${r.id}"><span class="ico" style="background:${r.place === "Zuhause" ? "var(--c3)" : "var(--c2)"}">${r.place === "Zuhause" ? ic.home : ic.bolt}</span><span class="tx">${esc(r.place || "Unterwegs")}<small>${first ? dd + ", " : ""}${clock(r.start)} · ${Math.round(r.soc0)} → ${Math.round(r.soc1)} %</small></span><span class="val"><b>${eur((r.kwh_in * r.ct) / 100)}</b>${nf(r.kwh_in, 1)} kWh</span></button>`; }).join("")}</div><p class="foot">Energie aus der Säule, geschätzt aus dem Akkustand. Antippen zum Ändern.</p>` : `<section class="card"><p class="note">Noch keine Ladung aufgezeichnet.</p></section>`}`;
 }
-function bars(m) { if (!m.length) return ""; const W = 320, H = 96, mx = Math.max(...m.map((x) => x.euro), 1), n = Math.max(m.length, 6), w = W / n; return `<svg class="chart" viewBox="0 0 ${W} ${H + 16}" role="img" aria-label="Ladekosten je Monat">${m.map((x, i) => { const h = Math.max(3, (x.euro / mx) * (H - 16)), k = i + n - m.length; return `<rect x="${k * w + 6}" y="${H - h}" width="${w - 12}" height="${h}" rx="5" fill="var(--c2)"/><text x="${k * w + w / 2}" y="${H - h - 4}" text-anchor="middle">${nf(x.euro)}</text><text x="${k * w + w / 2}" y="${H + 13}" text-anchor="middle">${new Date(x.key + "-15").toLocaleDateString("de-DE", { month: "short" })}</text>`; }).join("")}</svg>`; }
+function bars(m, label = "Ladekosten je Monat", fill = "var(--c2)") { if (!m.length) return ""; const W = 320, H = 96, mx = Math.max(...m.map((x) => x.euro), 1), n = Math.max(m.length, 6), w = W / n; return `<svg class="chart" viewBox="0 0 ${W} ${H + 16}" role="img" aria-label="${label}">${m.map((x, i) => { const h = Math.max(3, (x.euro / mx) * (H - 16)), k = i + n - m.length; return `<rect x="${k * w + 6}" y="${H - h}" width="${w - 12}" height="${h}" rx="5" fill="${fill}"/><text x="${k * w + w / 2}" y="${H - h - 4}" text-anchor="middle">${nf(x.euro)}</text><text x="${k * w + w / 2}" y="${H + 13}" text-anchor="middle">${new Date(x.key + "-15").toLocaleDateString("de-DE", { month: "short" })}</text>`; }).join("")}</svg>`; }
 function socLine(p) { if (p.length < 2) return `<p class="note" style="margin-top:.6rem">Der Verlauf füllt sich mit den nächsten Werten vom Auto.</p>`; const W = 320, H = 120, L = 24, t1 = Date.now() / 1000, t0 = t1 - 7 * 86400, x = (t) => L + ((t - t0) / (t1 - t0)) * (W - L - 4), y = (v) => 6 + (1 - v / 100) * (H - 12); return `<svg class="chart" viewBox="0 0 ${W} ${H + 14}" role="img" aria-label="Akkustand der letzten sieben Tage">${[0, 50, 100].map((v) => `<line class="g" x1="${L}" x2="${W - 4}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 4}" y="${y(v) + 3.5}" text-anchor="end">${v}</text>`).join("")}<polyline points="${p.map((a) => `${x(a[0]).toFixed(1)},${y(a[1]).toFixed(1)}`).join(" ")}" fill="none" stroke="var(--ok)" stroke-width="2.2" stroke-linejoin="round"/>${[6, 4, 2, 0].map((d) => `<text x="${x(t1 - d * 86400) - (d ? 0 : 4)}" y="${H + 12}" text-anchor="${d ? "middle" : "end"}">${new Date((t1 - d * 86400) * 1000).toLocaleDateString("de-DE", { weekday: "short" })}</text>`).join("")}</svg>`; }
 function chargeSheet(id) { const r = S.charges.rows.find((x) => x.id === +id); sheet("Ladung", `<p class="note" style="margin:0 .25rem">${day(r.start)}, ${clock(r.start)} bis ${clock(r.end)} · ${Math.round(r.soc0)} → ${Math.round(r.soc1)} % · ${nf(r.kwh, 1)} kWh im Akku</p><label class="lbl" for="cp">Ort oder Betreiber</label><input class="inp" id="cp" value="${esc(r.place)}"><label class="lbl" for="ck">Energie aus der Säule in kWh</label><input class="inp" id="ck" inputmode="decimal" value="${nf(r.kwh_in, 1)}"><label class="lbl" for="cc">Preis in ct je kWh</label><input class="inp" id="cc" inputmode="decimal" value="${nf(r.ct, 1)}"><div class="btns"><button class="btn red" data-do="cdel" data-arg="${r.id}">Löschen</button><button class="btn main" data-do="csave" data-arg="${r.id}">Sichern</button></div>`); }
 const num = (id) => { const v = parseFloat($(id).value.replace(/\./g, "").replace(",", ".")); return Number.isFinite(v) ? v : null; };
@@ -376,10 +435,11 @@ function vMehr() {
   if (!S.settings) { put(`<h1>Mehr</h1>${loading()}`); run(async () => { S.settings = await api("settings"); if (S.tab === "mehr") vMehr(); }); return; }
   const s = S.settings.settings, ph = S.settings.phones.find((p) => p.id === s.notify.phone) || (S.settings.phones.length === 1 ? S.settings.phones[0] : null);
   const r = (icon, color, name, val, arg) => `<button class="row icon" data-do="set" data-arg="${arg}"><span class="ico" style="background:${color}">${icon}</span><span class="tx">${name}</span><span class="val">${val}</span><span class="go">${ic.go}</span></button>`;
-  put(`<h1>Mehr</h1><h2>Planen</h2><div class="list">${r(ic.route, "#0A84FF", "Tempo und Reserve", `${s.plan.cruise_kmh} km/h`, "plan")}${r(ic.bolt, "#1E8E3E", "Betreiber", esc(s.plan.prefer.join(", ") || "alle"), "cpo")}${r(ic.leaf, "#00857E", "Verbrauch", s.consumption.mode === "auto" ? `lernt, ${nf(S.settings.learned[1])} km` : nf(s.consumption.manual_factor * 100) + " %", "use")}${r(ic.pin, "#C54F00", "Orte", s.places.length, "places")}</div>
+  put(`<h1>Mehr</h1><h2>Planen</h2><div class="list">${r(ic.route, "#0A84FF", "Tempo und Reserve", `${s.plan.cruise_kmh} km/h`, "plan")}${r(ic.bolt, "#1E8E3E", "Betreiber", esc(s.plan.prefer.join(", ") || "alle"), "cpo")}${r(ic.leaf, "#00857E", "Verbrauch", s.consumption.mode === "auto" ? `lernt, ${nf(S.settings.learned[1])} km` : nf(s.consumption.manual_factor * 100) + " %", "use")}${r(ic.pin, "#C54F00", "Orte", s.places.length, "places")}${r(ic.cal, "#9A3FC8", "Termine", s.agenda.on ? "an" : "aus", "agenda")}</div>
   <h2>Auto</h2><div class="list">${r(ic.car, "#5856D6", "Fahrzeug", nf(s.car.usable_kwh, 1) + " kWh", "car")}${r(ic.doc, "#00857E", "Leasing", s.leasing.start ? nf(s.leasing.km_per_year) + " km/Jahr" : "eintragen", "leasing")}${r(ic.euro, "#E0204A", "Strompreise", "", "tariffs")}</div>
   <h2>Mitteilungen und Dienste</h2><div class="list">${r(ic.bell, "#FF3B30", "Mitteilungen", esc(ph?.name || "Handy wählen"), "notify")}${r(ic.key, "#6E6E73", "TomTom", s.tomtom_key ? "aktiv" : "aus", "tomtom")}${r(ic.fuel, "#C54F00", "Tankpreise", !s.fuel_key ? "aus" : S.settings.fuel.error ? "Fehler" : `${S.settings.fuel.count} Tankstellen`, "fuel")}${r(ic.check, "#9A3FC8", "Dienste prüfen", "", "check")}</div>
-  <p class="foot">Karte: OpenFreeMap, OpenMapTiles. Ladesäulen: MobiData BW (dl-de/by-2-0), NDW (CC0), OpenStreetMap${s.tomtom_key ? ", TomTom" : ""}. Wetter: Open-Meteo${s.fuel_key ? ", Tankerkönig (CC BY 4.0)" : ""}. Version ${esc(S.state?.version || "")}</p>${embedded ? "" : `<button class="btn red" style="margin-top:1rem" data-do="logout">Abmelden</button>`}`);
+  <h2>Home Assistant</h2><div class="list">${r(ic.link, "#1E8E3E", "Verbindungen", !s.guard.on ? "aus" : S.state?.links?.bad.length ? `<span class="orange">${S.state.links.bad.length} gestört</span>` : S.state?.links?.fine ? "alles läuft" : "", "guard")}${r(ic.box, "#5856D6", "Paket einspielen", "", "pack")}${r(ic.down, "#0A84FF", "Version", S.state?.update ? `<span class="blue">${esc(S.state.update)} ist da</span>` : esc(S.state?.version || ""), "update")}</div>
+  <p class="foot">Karte: OpenFreeMap, OpenMapTiles. Ladesäulen: MobiData BW (dl-de/by-2-0), NDW (CC0), OpenStreetMap${s.tomtom_key ? ", TomTom" : ""}. Wetter: Open-Meteo${s.fuel_key ? ", Tankerkönig (CC BY 4.0)" : ""}.</p>${embedded ? "" : `<button class="btn red" style="margin-top:1rem" data-do="logout">Abmelden</button>`}`);
 }
 const swi = (k, on, name, sub = "") => `<div class="row"><span class="tx">${name}${sub ? `<small>${sub}</small>` : ""}</span><button class="switch" role="switch" aria-checked="${on}" aria-label="${name}" data-do="sw" data-arg="${k}"></button></div>`;
 const inp = (id, name, v, mode = "decimal") => `<label class="lbl" for="${id}">${name}</label><input class="inp" id="${id}" ${mode === "date" ? 'type="date"' : `inputmode="${mode}"`} value="${esc(v)}">`;
@@ -397,13 +457,87 @@ function setSheet(k) {
       <h2>App-Preise der Betreiber</h2><div class="list">${S.settings.catalog.map((t) => `<div class="row"><span class="tx">${esc(t.match)}<small>${esc(t.label)}</small></span><span class="val">${t.steps.map(([kw, ct]) => (t.steps.length > 1 ? `${kw < 900 ? `bis ${kw} kW` : "darüber"}: ` : "") + `${nf(ct)} ct`).join("<br>")}</span></div>`).join("")}</div><p class="foot">Ohne Grundgebühr, Stand ${new Date(S.settings.catalog_date).toLocaleDateString("de-DE")}. Ist der Preis direkt an der Säule niedriger, zählt der. Ein eigener Preis geht immer vor.</p>` + inp("f1", "Säulen ohne gemeldeten Preis in ct je kWh", nf(s.tariff_default_ct)) + saveBtn("tariffs")],
     notify: () => { const n = s.notify; return ["Mitteilungen", `<div class="list">${S.settings.phones.map((x) => `<button class="row" data-do="phone" data-arg="${esc(x.id)}"><span class="tx">${esc(x.name)}<small>${x.tracker ? "Standort da" : "Standort fehlt"}${x.auto ? ", Akku über Android Auto" : ""}</small></span>${n.phone === x.id || S.settings.phones.length === 1 ? `<span class="go" style="width:1.2rem;color:var(--on);opacity:1">${ic.check}</span>` : ""}</button>`).join("") || '<div class="row"><span class="tx">Kein Handy mit Home-Assistant-App</span></div>'}</div><div class="list" style="margin-top:.75rem">${swi("notify.charged", n.charged, "Laden fertig")}${swi("notify.reroute", n.reroute, "Neue Route während der Fahrt")}${swi("notify.precondition", n.precondition, "Ans Vorheizen erinnern")}${swi("notify.car_ui", n.car_ui, "Auch in Android Auto")}${swi("notify.high_accuracy", n.high_accuracy, "Genauer Standort während der Fahrt")}${swi("notify.auto_navigate", n.auto_navigate, "Neue Route selbst öffnen", "Startet Google Maps, sobald neu geplant wurde")}</div>` + inp("f1", "Warnen unter % Akku", n.low_soc, "numeric") + `<div class="btns"><button class="btn" data-do="push">Test senden</button><button class="btn main" data-do="save" data-arg="notify">Sichern</button></div>`]; },
     fuel: () => { const f = S.settings.fuel; return ["Tankpreise", `<p class="note" style="margin:0 .25rem">${s.fuel_key ? (f.error ? esc(f.error) : `${f.count} Tankstellen im Umkreis ${f.near === "phone" ? "um dein Handy" : "um dein Zuhause"}, Stand ${clock(f.ts)} Uhr.`) : "Preise aller Tankstellen im Umkreis für Karte und Liste auf dem Dashboard. Den kostenlosen Schlüssel gibt es bei onboarding.tankerkoenig.de, er kommt per E-Mail."}</p>` + inp("f1", "Schlüssel", s.fuel_key, "text") + inp("f2", "Umkreis in km, höchstens 25", s.fuel.radius_km, "numeric") + `<div class="list" style="margin-top:.9rem">${swi("fuel.follow", s.fuel.follow, "Unterwegs ums Handy suchen", "Ab 15 km von zu Hause")}</div>` + saveBtn("fuel")]; },
+    agenda: () => { const a = s.agenda; return ["Termine", `<p class="note" style="margin:0 .25rem">Die App liest Termine mit Ort aus deinen Kalendern und rechnet mit Verkehr, Wetter und Akku. Zum Suchen geht der Ort an ${s.tomtom_key ? "TomTom" : "OpenStreetMap"}.</p><div class="list" style="margin-top:.75rem">${swi("agenda.on", a.on, "Termine mit Ort einplanen")}${swi("agenda.leave", a.leave, "Ans Losfahren erinnern")}${swi("agenda.charge", a.charge, "Abends ans Laden erinnern", "Nur wenn der Akku für den nächsten Tag nicht reicht")}</div>` + inp("f1", "Erinnern vor der Abfahrt in min", a.lead_min, "numeric") + inp("f2", "Früher da sein in min", a.buffer_min, "numeric") + `<div class="btns"><button class="btn" data-do="agenda">Termine zeigen</button><button class="btn main" data-do="save" data-arg="agenda">Sichern</button></div>`]; },
     tomtom: () => ["TomTom", `<p class="note" style="margin:0 .25rem">Mit einem kostenlosen Schlüssel von developer.tomtom.com rechnet der Planer mit Verkehr und kennt auch Säulen außerhalb von Deutschland und den Niederlanden besser. Preise und Belegung kommen ohne Schlüssel.</p>` + inp("f1", "Schlüssel", s.tomtom_key === "gesetzt" ? "gesetzt" : "", "text") + saveBtn("tomtom")],
   };
   if (k === "check") { sheet("Dienste prüfen", loading("Einen Moment")); run(async () => { const r = await api("test/services", "POST", {}); if (!$("#sheet").hidden) sheet("Dienste prüfen", `<div class="list">${r.checks.map((c) => `<div class="row"><span class="tx">${esc(c.name)}<small>${esc(c.text)}</small></span><span class="pill ${c.ok ? "ok" : "full"}">${c.ok ? "geht" : "fehlt"}</span></div>`).join("")}</div>`); }); return; }
+  if (EXTRA[k]) return EXTRA[k]();
   sheet(...F[k]()); S.sheet = k;
 }
+const EXTRA = { guard: () => guardSheet(), pack: () => packSheet(), update: () => updateSheet() };
+
+// ---------- Verbindungen, Update, Paket ----------
+function guardSheet(check) {
+  sheet("Verbindungen", loading()); run(async () => {
+    const g = await api(check ? "links/check" : "links", check ? "POST" : "GET", check ? {} : undefined); if ($("#sheet").hidden) return;
+    if (S.state) S.state.links = { bad: g.bad.map((b) => b.name), fine: g.fine };
+    sheet("Verbindungen", `${g.bad.length ? `<div class="list">${g.bad.map((b) => `<button class="row" data-do="page" data-arg="/config/integrations/integration/${esc(b.domain)}"><span class="tx">${esc(b.name)}<small>${esc(b.why)} seit ${esc(b.age)}${b.tries ? `, ${b.tries}-mal neu gestartet` : ""}</small></span><span class="pill full">gestört</span><span class="go">${ic.go}</span></button>`).join("")}</div>` : `<section class="card">${cap(ic.check, g.on ? "Alles läuft" : "Ausgeschaltet", g.on ? "green" : "teal")}<p class="note">${g.on ? (g.fine ? `${g.fine} Verbindungen liefern Werte.` : "Die erste Prüfung kommt eine Viertelstunde nach dem Start von Home Assistant.") : ""}</p></section>`}
+    <div class="list" style="margin-top:.75rem">${swi("guard.on", g.on, "Selbst neu starten", "Dienste aus dem Internet, die eine halbe Stunde nichts liefern")}${swi("guard.notify", g.notify, "Bescheid sagen", "Nach drei Stunden, oder wenn eine Anmeldung abläuft")}</div><button class="btn" style="margin-top:.75rem" data-do="guardcheck">Jetzt prüfen</button>`);
+  });
+}
+function updateSheet(check) {
+  sheet("Version", loading()); run(async () => {
+    const u = await api(check ? "update/check" : "update", check ? "POST" : "GET", check ? {} : undefined); if ($("#sheet").hidden) return;
+    if (S.state) S.state.update = u.available; S.up = u;
+    sheet("Version", `<section class="card"><div class="big">${esc(u.available || u.version)}</div><p class="note">${u.available ? `ist da, installiert ist ${esc(u.version)}` : u.latest ? "ist die neueste Fassung" : "ist installiert"}</p></section>${u.available ? (u.driving ? `<div class="hint">Gerade läuft eine Fahrt. Danach lässt sich die neue Fassung installieren.</div>` : `<button class="btn main" style="margin-top:.75rem" data-do="install">${ic.down}Installieren</button><p class="foot">Home Assistant startet dabei neu, das dauert etwa eine Minute.</p>`) : `<button class="btn" style="margin-top:.75rem" data-do="updatecheck">Nach Update suchen</button>`}`);
+  });
+}
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+async function install() {
+  const want = S.up.available, say = (t) => { const b = $("#sheet .load"); if (b) b.innerHTML = `<div class="spin"></div>${t}`; else sheet("Version", loading(t)); };
+  sheet("Version", loading("Neue Fassung wird geholt"));
+  try {
+    const repo = (await ws("marketplace/repositories/list")).find((r) => r.domain === "ioniq_app" || r.full_name === S.up.repo); if (!repo) throw new Error("Die App fehlt im Marketplace");
+    await ws("marketplace/repository/refresh", { repository: repo.id }); await ws("marketplace/repository/install", { repository: repo.id });
+    say("Konfiguration wird geprüft"); const c = await rest("config/core/check_config", "POST"); if (c.result !== "valid") throw new Error("Home Assistant meldet einen Fehler in der Konfiguration, deshalb kein Neustart");
+    say("Home Assistant startet neu"); await rest("services/homeassistant/restart", "POST", {}).catch(() => {});
+    for (let i = 0; i < 80; i++) { await nap(3000); const v = await api("update").then((u) => u.version).catch(() => null); if (v === want) { (host() || window).location.reload(); return; } }
+    throw new Error("Home Assistant antwortet noch nicht. Schau in ein paar Minuten noch einmal nach");
+  } catch (e) { if (e instanceof Login) return welcome(); sheet("Version", `<div class="warnbox" style="margin:0"><b>Nicht installiert</b>${esc(e.message)}.</div><button class="btn" style="margin-top:.75rem" data-do="set" data-arg="update">Zurück</button>`); }
+}
+
+/* Paket: Dashboards und Automationen aus einer Datei. Erst zeigen, was sich ändert, dann mit den Rechten des Kontos schreiben */
+const canon = (x) => Array.isArray(x) ? `[${x.map(canon)}]` : x && typeof x === "object" ? `{${Object.keys(x).sort().map((k) => JSON.stringify(k) + ":" + canon(x[k]))}}` : JSON.stringify(x ?? null);
+const alike = (a, b) => a != null && b != null && canon(a) === canon(b);
+const board = (path) => ws("lovelace/config", { url_path: path }).catch((e) => { if (e.code === "config_not_found") return null; throw e; });
+const robot = (id) => rest("config/automation/config/" + encodeURIComponent(id)).then(({ id: _, ...c }) => c).catch((e) => { if (e.status === 404) return null; throw e; });
+function packSheet() {
+  const u = store.get("ioniq_undo");
+  sheet("Paket einspielen", `<p class="note" style="margin:0 .25rem .75rem">Ein Paket enthält fertige Dashboards und Automationen für dieses Home Assistant. Vor dem Einspielen siehst du, was sich ändert.</p><label class="btn main">${ic.box}Datei wählen<input type="file" id="pack" hidden></label>${u ? `<h2>Rückgängig</h2><section class="card"><p class="note" style="margin:0">Stand von vor „${esc(u.name)}“, ${day(u.ts)} um ${clock(u.ts)} Uhr.</p></section><button class="btn" style="margin-top:.6rem" data-do="packundo">Zurückholen</button>` : ""}`);
+  $("#pack").onchange = (e) => { const f = e.target.files[0]; if (f) run(async () => { let p; try { p = JSON.parse(await f.text()); } catch { throw new Error("Das ist keine Paket-Datei"); } if (p?.ioniq_paket !== 1) throw new Error("Das ist keine Paket-Datei"); await packLook(p); }); };
+}
+async function packLook(p) {
+  sheet("Paket einspielen", loading("Paket wird verglichen")); const rows = [];
+  try {
+    for (const [path, d] of Object.entries(p.dashboards || {})) { const now = await board(path); rows.push({ kind: "d", id: path, name: d.title || path, to: d.config, meta: d, now, state: now == null ? "neu" : alike(now, d.config) ? "gleich" : !d.base || alike(now, d.base) ? "ändern" : "eigen" }); }
+    for (const [id, a] of Object.entries(p.automations || {})) { const now = await robot(id); rows.push({ kind: "a", id, name: a.config.alias || id, to: a.config, now, state: now == null ? "neu" : alike(now, a.config) ? "gleich" : !a.base || alike(now, a.base) ? "ändern" : "eigen" }); }
+  } catch (e) { packSheet(); throw e; }
+  S.pack = { name: p.name || "Paket", rows }; const todo = rows.filter((r) => r.state !== "gleich"), what = { neu: "kommt dazu", ändern: "wird aktualisiert", gleich: "ist schon so", eigen: "hast du selbst geändert, das geht dabei verloren" };
+  if ($("#sheet").hidden) return;
+  sheet(esc(S.pack.name), `${p.note ? `<p class="note" style="margin:-.5rem .25rem .9rem">${esc(p.note)}</p>` : ""}<div class="list">${rows.map((r, i) => `<div class="row"><span class="tx">${esc(r.name)}<small class="${r.state === "eigen" ? "orange" : ""}">${r.kind === "d" ? "Dashboard" : "Automation"}, ${what[r.state]}</small></span>${r.state === "gleich" ? `<span class="go" style="width:1.2rem;color:var(--ok);opacity:1">${ic.check}</span>` : `<button class="switch" role="switch" aria-checked="${r.state !== "eigen"}" aria-label="${esc(r.name)} einspielen" data-do="packpick" data-arg="${i}"></button>`}</div>`).join("")}</div>${todo.length ? `<button class="btn main" style="margin-top:.75rem" data-do="packgo">Einspielen</button><p class="foot">Der alte Stand wird auf diesem Gerät gemerkt und lässt sich zurückholen.</p>` : `<div class="hint">Alles ist schon auf diesem Stand.</div>`}`);
+  rows.forEach((r) => { r.on = r.state === "neu" || r.state === "ändern"; });
+}
+async function packWrite(r, config) {
+  if (r.kind === "a") return config == null ? rest("config/automation/config/" + encodeURIComponent(r.id), "DELETE") : rest("config/automation/config/" + encodeURIComponent(r.id), "POST", config);
+  if (config == null) return ws("lovelace/config/delete", { url_path: r.id });
+  if (r.now == null && !(await ws("lovelace/dashboards/list")).some((d) => d.url_path === r.id)) await ws("lovelace/dashboards/create", { url_path: r.id, title: r.meta?.title || r.id, icon: r.meta?.icon || "mdi:view-dashboard", show_in_sidebar: true, require_admin: false, mode: "storage" });
+  return ws("lovelace/config/save", { url_path: r.id, config });
+}
+async function packGo() {
+  const rows = S.pack.rows.filter((r) => r.on); if (!rows.length) return toast("Nichts ausgewählt");
+  const ts = Date.now() / 1000; store.set("ioniq_undo", { name: S.pack.name, ts, rows: rows.map(({ kind, id, name, now, meta }) => ({ kind, id, name, now, meta: meta && { title: meta.title, icon: meta.icon } })) });
+  if (store.get("ioniq_undo")?.ts !== ts) throw new Error("Der alte Stand lässt sich auf diesem Gerät nicht merken, deshalb bleibt alles, wie es ist");
+  sheet(esc(S.pack.name), loading("Wird eingespielt")); let n = 0;
+  try { for (const r of rows) { await packWrite(r, r.to); n++; } } catch (e) { sheet(esc(S.pack.name), `<div class="warnbox" style="margin:0"><b>Abgebrochen nach ${n} von ${rows.length}</b>${esc(e.message)}.</div><button class="btn" style="margin-top:.75rem" data-do="packundo">Alles zurückholen</button>`); return; }
+  sheet(esc(S.pack.name), `<section class="card">${cap(ic.check, "Eingespielt", "green")}<p class="note">${rows.map((r) => esc(r.name)).join(", ")}</p></section>${rows.some((r) => r.kind === "d") ? `<button class="btn main" style="margin-top:.75rem" data-do="page" data-arg="/${esc(rows.find((r) => r.kind === "d").id)}">Ansehen</button>` : ""}<button class="btn" style="margin-top:.6rem" data-do="packundo">Rückgängig</button>`);
+}
+async function packUndo() {
+  const u = store.get("ioniq_undo"); if (!u) return packSheet(); sheet("Rückgängig", loading("Der alte Stand kommt zurück"));
+  for (const r of u.rows) await packWrite({ ...r, now: r.now ?? undefined }, r.now);
+  store.set("ioniq_undo", null); toast("Wieder wie vorher"); packSheet();
+}
 const list = (id) => $(id).value.split(",").map((x) => x.trim()).filter(Boolean);
-const SAVE = { plan: () => ({ plan: { cruise_kmh: num("#f1"), arrival_soc: num("#f2"), min_stop_soc: num("#f3"), max_charge_soc: num("#f4"), overhead_min: num("#f5"), strategy: $("#strat [aria-pressed=true]").dataset.arg } }), cpo: () => ({ plan: { prefer: list("#f1"), avoid: list("#f2"), min_power_kw: num("#f3") } }), use: () => ({ consumption: { manual_factor: num("#f1") / 100 } }), car: () => ({ car: { name: $("#f0").value.trim() || "Ioniq 3", usable_kwh: num("#f1"), mass_kg: num("#f2") } }), leasing: () => ({ leasing: { start: $("#f1").value, months: num("#f2"), km_per_year: num("#f3"), start_km: num("#f4"), over_ct: num("#f5"), under_ct: num("#f6"), tolerance_km: num("#f7") } }), tariffs: () => ({ tariff_default_ct: num("#f1") }), notify: () => ({ notify: { low_soc: num("#f1") } }), tomtom: () => ({ tomtom_key: $("#f1").value.trim() }), fuel: () => ({ fuel_key: $("#f1").value.trim(), fuel: { radius_km: num("#f2") } }) };
+const SAVE = { plan: () => ({ plan: { cruise_kmh: num("#f1"), arrival_soc: num("#f2"), min_stop_soc: num("#f3"), max_charge_soc: num("#f4"), overhead_min: num("#f5"), strategy: $("#strat [aria-pressed=true]").dataset.arg } }), cpo: () => ({ plan: { prefer: list("#f1"), avoid: list("#f2"), min_power_kw: num("#f3") } }), use: () => ({ consumption: { manual_factor: num("#f1") / 100 } }), car: () => ({ car: { name: $("#f0").value.trim() || "Ioniq 3", usable_kwh: num("#f1"), mass_kg: num("#f2") } }), leasing: () => ({ leasing: { start: $("#f1").value, months: num("#f2"), km_per_year: num("#f3"), start_km: num("#f4"), over_ct: num("#f5"), under_ct: num("#f6"), tolerance_km: num("#f7") } }), tariffs: () => ({ tariff_default_ct: num("#f1") }), notify: () => ({ notify: { low_soc: num("#f1") } }), tomtom: () => ({ tomtom_key: $("#f1").value.trim() }), fuel: () => ({ fuel_key: $("#f1").value.trim(), fuel: { radius_km: num("#f2") } }), agenda: () => ({ agenda: { lead_min: num("#f1"), buffer_min: num("#f2") } }) };
 async function save(patch, msg = "Gesichert") { S.settings = await api("settings", "PUT", patch); S.reserve = S.settings.settings.plan.arrival_soc; S.places = null; await load(); if (msg) toast(msg); }
 function tarSheet(i) { const t = S.settings.settings.tariffs[i] || { match: "", label: "", ct: 59 }; sheet(i < 0 ? "Neuer Preis" : "Preis", inp("g1", "Betreiber, wie er an der Säule steht", t.match, "text") + inp("g2", "Preis in ct je kWh", nf(t.ct, 1)) + inp("g3", "Tarif", t.label, "text") + `<div class="btns">${i < 0 ? "" : `<button class="btn red" data-do="tdel" data-arg="${i}">Löschen</button>`}<button class="btn main" data-do="tsave" data-arg="${i}">Sichern</button></div>`); }
 
@@ -418,7 +552,10 @@ const opToggle = (key, name) => run(async () => {
 });
 const loading = (t = "") => `<div class="load"><div class="spin"></div>${t}</div>`;
 const ACT = {
-  close: closeSheet, log: () => { S.view = "log"; show("laden"); }, home: () => { const w = host(); if (!w) return; const h = w.document.querySelector("home-assistant").hass; w.history.pushState(null, "", "/" + (h?.userData?.default_panel || h?.systemData?.default_panel || "home")); w.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } })); }, login, lease: leaseSheet, pick: (a) => pickSheet(a), dest: (a) => { S.which = "to"; setPlace(placeList()[a]); }, place: (a) => setPlace(placeList()[a]), hit: (a) => setPlace(S.hits[a]), me: () => { S.from = { me: true, name: "Mein Standort" }; S.plan = null; closeSheet(); vRoute(); },
+  close: closeSheet, log: () => { S.view = "log"; show("laden"); }, home: () => { const h = host()?.document.querySelector("home-assistant").hass; if (h) go("/" + (h.userData?.default_panel || h.systemData?.default_panel || "home")); }, login, page: (p) => { closeSheet(); go(p); },
+  agenda: agendaSheet, agendaone: (i) => agendaOne(+i), book: bookSheet, agendaroute: (i) => { const n = S.agenda.rows[i]; S.to = { lat: n.lat, lon: n.lon, name: n.place, sub: n.sub }; fresh(); closeSheet(); if (n.leave * 1000 > Date.now() + 18e5) S.depart = new Date(n.leave * 1000 - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16); show("route"); },
+  agendaskip: (i, b) => run(async () => { S.agenda = await api("agenda/ignore", "POST", { title: S.agenda.rows[i].title }); agendaPaint(); load(); toast("Ausgenommen"); }, b), agendaback: (i, b) => run(async () => { S.agenda = await api("agenda/ignore", "POST", { title: S.agenda.skipped[i].title, on: false }); agendaPaint(); load(); }, b),
+  guardcheck: () => guardSheet(true), updatecheck: () => updateSheet(true), install, packpick: (i, b) => { const r = S.pack.rows[i]; r.on = !r.on; b.setAttribute("aria-checked", r.on); }, packgo: (_, b) => run(packGo, b), packundo: () => run(packUndo), lease: leaseSheet, pick: (a) => pickSheet(a), dest: (a) => { S.which = "to"; setPlace(placeList()[a]); }, place: (a) => setPlace(placeList()[a]), hit: (a) => setPlace(S.hits[a]), me: () => { S.from = { me: true, name: "Mein Standort" }; S.plan = null; closeSheet(); vRoute(); },
   step: (a) => {
     const [k, n] = a.split(","), v = S[k] + +n;
     if (k === "goal") { S.goal = Math.max(20, Math.min(100, v)); $("#ctl output").textContent = S.goal + " %"; clearTimeout(S.gt); S.gt = setTimeout(() => run(async () => { await nearLoad(Date.now() - S.nearTs < 170000); if (here()) nearPaint(); }), 350); return; }
@@ -461,6 +598,6 @@ setInterval(tick, 30000); document.addEventListener("visibilitychange", tick);
   const q = new URLSearchParams(location.search);
   if (q.get("code")) { const ok = q.get("state") === sessionStorage.getItem("ioniq_state"); history.replaceState(null, "", "/ioniq/"); try { if (ok) await grant({ grant_type: "authorization_code", code: q.get("code") }); } catch { /* unten folgt die Anmeldung */ } }
   const at = location.hash || host()?.location.hash || "", [tab, leaf] = at.slice(1).split("/"); S.tab = TABS.some((t) => t[0] === tab) ? tab : "auto"; put(loading()); // etwa /ioniq-app#mehr/fuel
-  await run(async () => { await load(); show(S.state.trip.active && !at ? "route" : S.tab); if (S.tab === "mehr" && /^(fuel|tomtom|notify)$/.test(leaf)) ACT.set(leaf); });
+  await run(async () => { await load(); show(S.state.trip.active && !at ? "route" : S.tab); if (S.tab === "mehr" && /^(fuel|tomtom|notify|agenda|guard|pack|update)$/.test(leaf)) ACT.set(leaf); if (S.tab === "auto" && leaf === "termine") agendaSheet(); });
   if (!S.state && !document.body.dataset.out) { put(`<div class="load" style="min-height:60dvh">Keine Verbindung<button class="btn" style="max-width:14rem">Nochmal versuchen</button></div>`); $("#view button").onclick = () => location.reload(); }
 })();

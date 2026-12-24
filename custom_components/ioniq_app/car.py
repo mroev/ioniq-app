@@ -178,6 +178,7 @@ class CarService:
     def __init__(self, store, bridge, providers):
         self.store, self.bridge, self.providers = store, bridge, providers
         self.state, self.cars, self.links = None, {}, []
+        self.journal = None  # bekommt jede neue Meldung vom Auto
         self.found_ts = 0
         self.problem = ""
 
@@ -298,6 +299,8 @@ class CarService:
         if last and last["soc"] is not None:
             self._charges(last, s, ts)
             self._drives(last, s, ts)
+            if self.journal:
+                self.journal.feed(last, s, ts)
         self._exact(s)
 
     def _charges(self, last, s, ts):

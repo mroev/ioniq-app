@@ -136,6 +136,13 @@ class Chargers:
             self.ts, self.at = int(time.time()), at["src"]
             return True
 
+    def usable(self):
+        return [r for r in self.rows if r["open"][0] == hours.OPEN and r["sure"] and not r["broken"]]
+
     def cheapest(self):
         """Günstigster offener Schnelllader im Umkreis, bei gleichem Preis der nähere."""
-        return min((r for r in self.rows if r["open"][0] == hours.OPEN and r["sure"] and not r["broken"]), key=lambda r: (round(r["each"]), r["km"]), default=None)
+        return min(self.usable(), key=lambda r: (round(r["each"]), r["km"]), default=None)
+
+    def best(self):
+        """Bester Mix aus Preis, Weg und Ladezeit."""
+        return min(self.usable(), key=lambda r: r["score"], default=None)

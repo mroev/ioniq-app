@@ -1,11 +1,14 @@
-"""Alles, was mit Home Assistant spricht: Zustände, Registry, Mitteilungen."""
+"""Alles, was mit Home Assistant spricht: Zustände, Registry, Kalender, Mitteilungen."""
 
+import datetime as dt
 import logging
 
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.network import NoURLAvailableError, get_url
+from homeassistant.loader import IntegrationNotFound, async_get_integration
 from homeassistant.util import slugify
 
 LOG = logging.getLogger(__name__)
@@ -70,6 +73,53 @@ class Bridge:
                         phone["auto"][key] = e.entity_id
             out.append(phone)
         return sorted(out, key=lambda p: p["name"].lower())
+
+    def zones(self):
+        """Eigene Zonen, ohne das Zuhause."""
+        return [{"name": s.name, "lat": s.attributes["latitude"], "lon": s.attributes["longitude"], "radius": s.attributes.get("radius") or 100}
+                for s in self.hass.states.async_all("zone") if s.entity_id != "zone.home" and s.attributes.get("latitude") is not None]
+
+    async def events(self, start, end):
+        """Termine aus allen Kalendern: {title, place, start, end} mit Zeitstempeln. Ganztägige haben keine Uhrzeit und fehlen.
+        None: Gerade antwortet kein Kalender, etwa kurz nach dem Start."""
+        when = {"start_date_time": dt.datetime.fromtimestamp(start, dt.UTC).isoformat(), "end_date_time": dt.datetime.fromtimestamp(end, dt.UTC).isoformat()}
+        out, heard = [], False
+        for one in [s.entity_id for s in self.hass.states.async_all("calendar") if s.state != "unavailable"]:
+            try:
+                got = await self.hass.services.async_call("calendar", "get_events", {"entity_id": one} | when, blocking=True, return_response=True)
+            except (HomeAssistantError, ValueError) as err:
+                LOG.info("Kalender %s: %s", one, err)
+                continue
+            heard = True
+            for e in ((got or {}).get(one) or {}).get("events") or []:
+                if len(str(e.get("start", ""))) > 10:
+                    out.append({"title": str(e.get("summary") or ""), "place": str(e.get("location") or ""),
+                                "start": dt.datetime.fromisoformat(e["start"]).timestamp(), "end": dt.datetime.fromisoformat(e["end"]).timestamp()})
+        return out if heard else None
+
+    async def _online(self, domain):
+        """Hängt die Integration an einem Dienst im Internet? Geräte im Haus dürfen ausgeschaltet sein."""
+        try:
+            return ((await async_get_integration(self.hass, domain)).iot_class or "").startswith("cloud")
+        except IntegrationNotFound:
+            return False
+
+    async def entries(self):
+        """Zustand jeder Integration für den Wächter: wie viele Entitäten sie hat und wie viele davon nichts liefern."""
+        entities, flows, out = er.async_get(self.hass), self.hass.config_entries.flow, []
+        for entry in self.hass.config_entries.async_entries(include_ignore=False):
+            ids = [e.entity_id for e in er.async_entries_for_config_entry(entities, entry.entry_id) if not e.disabled_by]
+            states = [s for s in map(self.hass.states.get, ids) if s is not None]
+            login = any(f["context"].get("source") == SOURCE_REAUTH and f["context"].get("entry_id") == entry.entry_id for f in flows.async_progress_by_handler(entry.domain))
+            out.append({"id": entry.entry_id, "domain": entry.domain, "name": entry.title or entry.domain, "state": entry.state.value, "off": bool(entry.disabled_by), "online": await self._online(entry.domain),
+                        "login": login, "total": len(states), "dead": sum(s.state == "unavailable" for s in states)})
+        return out
+
+    async def reload(self, entry_id):
+        try:
+            await self.hass.config_entries.async_reload(entry_id)
+        except Exception as err:  # noqa: BLE001 - fremde Integrationen dürfen beliebig scheitern
+            LOG.warning("Neustart einer Verbindung: %s", err)
 
     async def notify(self, phone, title, message, data=None):
         body = {"message": message, "data": {"ttl": 0, "priority": "high"} | (data or {})}

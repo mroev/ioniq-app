@@ -11,14 +11,18 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 
+from .agenda import Agenda
 from .bridge import Bridge
 from .car import CarService
 from .chargers import Chargers
 from .const import SIGNAL
 from .fuel import Fuel
+from .guard import Guard
+from .journal import Journal
 from .opendata import OpenData
 from .planner import Planner
 from .providers import Http, Providers
+from .release import Release
 from .store import Store
 from .trip import Trip
 
@@ -37,9 +41,14 @@ class Hub:
         self.trip = Trip(store, self.planner, self.providers, self.car, self.bridge)
         self.fuel = Fuel(store, self.providers.http, self.car)
         self.chargers = Chargers(store, self.providers, self.car, self.planner, self.bridge)
+        self.journal = Journal(store, self.car, self.bridge, self.providers)
+        self.agenda = Agenda(store, self.bridge, self.providers, self.car, self.planner, self.chargers, self.trip)
+        self.guard = Guard(store, self.bridge, self.trip)
+        self.release = Release(hass, self.providers.http)
         self._busy = asyncio.Lock()
         self._watch = None
         self._watched = ()
+        self.open_for_work = True  # nach dem Entladen sind die Datenbanken zu
 
     @callback
     def start(self, entry):
@@ -47,8 +56,12 @@ class Hub:
         entry.async_on_unload(self._unwatch)
 
     async def _tick(self, _now=None):
-        self.hass.async_create_background_task(self.fuel_tick(), "ioniq_app Tankpreise")
-        self.hass.async_create_background_task(self.charger_tick(), "ioniq_app Ladesäulen")
+        self.side(self.fuel, "Tankpreise")
+        self.side(self.chargers, "Ladesäulen")
+        self.side(self.journal, "Fahrtenbuch")
+        self.side(self.agenda, "Termine")
+        self.side(self.guard, "Verbindungen")
+        self.side(self.release, "Update")
         if self._busy.locked():
             return
         async with self._busy:
@@ -61,20 +74,21 @@ class Hub:
                 LOG.exception("Aktualisierung fehlgeschlagen")
         async_dispatcher_send(self.hass, SIGNAL)
 
-    async def fuel_tick(self, force=False):
+    def side(self, part, name):
         """Läuft neben dem Takt, damit eine langsame Antwort keine Fahrt aufhält."""
-        try:
-            if await self.fuel.tick(force):
-                async_dispatcher_send(self.hass, SIGNAL)
-        except Exception:  # noqa: BLE001
-            LOG.exception("Tankpreise fehlgeschlagen")
+        self.hass.async_create_background_task(self.run(part, name), "ioniq_app " + name)
 
-    async def charger_tick(self):
+    async def run(self, part, name, **options):
+        if not self.open_for_work:
+            return
         try:
-            if await self.chargers.tick():
+            if await part.tick(**options):
                 async_dispatcher_send(self.hass, SIGNAL)
-        except Exception:  # noqa: BLE001
-            LOG.exception("Ladesäulen fehlgeschlagen")
+        except Exception:  # noqa: BLE001 - ein Teil darf ausfallen, die anderen laufen weiter
+            LOG.exception("%s fehlgeschlagen", name)
+
+    async def fuel_tick(self, force=False):
+        await self.run(self.fuel, "Tankpreise", force=force)
 
     @callback
     def _rewatch(self):

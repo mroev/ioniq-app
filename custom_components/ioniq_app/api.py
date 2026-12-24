@@ -111,7 +111,38 @@ async def state(hub, _request, _rest, _body):
         "version": VERSION, "now": time.time(), "car": hub.car.state, "problem": hub.car.problem, "consumption": hub.car.consumption(), "leasing": hub.car.leasing(),
         "charges": hub.car.charge_stats(), "trip": hub.trip.view(), "phone": (hub.car.phone() or {}).get("name"), "car_name": s["car"]["name"],
         "home": hub.car.zone_home(), "cap": s["car"]["usable_kwh"],
+        "agenda": {"next": hub.agenda.next(), "charge": hub.agenda.need()}, "km": {"today": hub.journal.today(), "week": hub.journal.week(), "month": hub.journal.month()},
+        "links": {"bad": [b["name"] for b in hub.guard.view()["bad"]], "fine": hub.guard.fine}, "update": hub.release.available,
     }
+
+
+async def agenda(hub, _request, rest, body):
+    if rest and rest[0] == "ignore":  # „Dahin fahre ich nicht mit dem Auto“ und zurück
+        title, old = str(body.get("title") or "")[:79], hub.agenda.s["ignore"]
+        if not title:
+            raise Bad("Titel fehlt")
+        rest_ = [x for x in old if x.lower() != title.lower()]
+        hub.store.update_settings({"agenda": {"ignore": (rest_ + [title])[-40:] if body.get("on") is not False else rest_}})
+    if body or rest:
+        await hub.run(hub.agenda, "Termine", force=True)
+    s = hub.agenda.s
+    return hub.agenda.view() | {"settings": {k: s[k] for k in ("on", "leave", "charge", "lead_min", "buffer_min")}}
+
+
+async def journeys(hub, _request, _rest, _body):
+    return hub.journal.view()
+
+
+async def links(hub, _request, rest, body):
+    if rest and rest[0] == "check":
+        await hub.run(hub.guard, "Verbindungen", force=True)
+    return hub.guard.view() | {"notify": hub.guard.s["notify"]}
+
+
+async def update(hub, _request, rest, _body):
+    if rest and rest[0] == "check":
+        await hub.run(hub.release, "Update", force=True)
+    return {"version": VERSION, "latest": hub.release.latest, "available": hub.release.available, "repo": hub.release.repo, "driving": hub.trip.active}
 
 
 async def history(hub, request, _rest, _body):
@@ -151,6 +182,8 @@ async def settings_put(hub, request, rest, body):
     hub.store.update_settings(body)
     if "fuel_key" in body or "fuel" in body:
         await hub.fuel_tick(force=True)
+    if "agenda" in body:
+        await hub.run(hub.agenda, "Termine", force=True)
     return await settings_get(hub, request, rest, body)
 
 
@@ -274,5 +307,6 @@ async def test(hub, _request, rest, _body):
 ROUTES = {
     ("GET", "state"): state, ("GET", "history"): history, ("GET", "charges"): charges, ("PATCH", "charges"): charges, ("GET", "settings"): settings_get,
     ("PUT", "settings"): settings_put, ("GET", "search"): search, ("GET", "places"): recent, ("POST", "plan"): plan, ("GET", "progress"): progress, ("GET", "trip"): trip_get,
-    ("POST", "trip"): trip_post, ("POST", "test"): test, ("GET", "here"): here, ("GET", "chargers"): chargers,
+    ("POST", "trip"): trip_post, ("POST", "test"): test, ("GET", "here"): here, ("GET", "chargers"): chargers, ("GET", "agenda"): agenda, ("POST", "agenda"): agenda,
+    ("GET", "journeys"): journeys, ("GET", "links"): links, ("POST", "links"): links, ("GET", "update"): update, ("POST", "update"): update,
 }

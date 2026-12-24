@@ -54,6 +54,9 @@ DEFAULTS = {
         "stale_hours": 36,
     },
     "places": [],
+    # Termine mit Ort aus dem Kalender. ignore: Titel, zu denen ich nicht mit dem Auto fahre
+    "agenda": {"on": True, "leave": True, "charge": True, "lead_min": 10, "buffer_min": 5, "ignore": []},
+    "guard": {"on": True, "notify": True},
     "tomtom_key": "",
     "fuel_key": "",
     "fuel": {"radius_km": 15, "follow": True},
@@ -71,6 +74,8 @@ CREATE TABLE IF NOT EXISTS charges(id INTEGER PRIMARY KEY, key TEXT UNIQUE, star
   label TEXT, edited INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS drives(id INTEGER PRIMARY KEY, start INTEGER, end INTEGER, km REAL, kwh REAL, model REAL,
   temp REAL, name TEXT);
+CREATE TABLE IF NOT EXISTS journeys(id INTEGER PRIMARY KEY, start INTEGER, end INTEGER, km REAL, soc0 REAL, soc1 REAL, kwh REAL,
+  temp REAL, lat0 REAL, lon0 REAL, lat1 REAL, lon1 REAL, name0 TEXT, name1 TEXT, odo REAL);
 CREATE TABLE IF NOT EXISTS stations(id TEXT PRIMARY KEY, lat REAL, lon REAL, data TEXT, seen INTEGER);
 CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, ts INTEGER, data TEXT);
 CREATE TABLE IF NOT EXISTS events(ts INTEGER, kind TEXT, text TEXT);
@@ -166,7 +171,7 @@ LIMITS = {
     ("leasing", "over_ct"): (0, 100), ("leasing", "under_ct"): (0, 100), ("leasing", "tolerance_km"): (0, 20000),
     ("leasing", "under_max_km"): (0, 100000),
     ("notify", "low_soc"): (0, 60), ("notify", "stale_hours"): (0, 240),
-    ("fuel", "radius_km"): (1, 25),
+    ("fuel", "radius_km"): (1, 25), ("agenda", "lead_min"): (0, 60), ("agenda", "buffer_min"): (0, 60),
 }
 
 

@@ -28,6 +28,7 @@ OVERPASS = ("https://overpass-api.de/api/interpreter", "https://overpass.openstr
             "https://overpass.private.coffee/api/interpreter")
 HEDGE_S = 5
 PHOTON = "https://photon.komoot.io/api/"
+PHOTON_BACK = "https://photon.komoot.io/reverse"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 METEO = "https://api.open-meteo.com/v1/forecast"
 TOMTOM = "https://api.tomtom.com"
@@ -440,6 +441,25 @@ class Providers:
             "q": text, "format": "jsonv2", "limit": 6, "accept-language": "de"})
         return parse_nominatim(data)
 
+    async def reverse(self, lat, lon):
+        """Straße und Ort zu einer Position. Leer: dort ist nichts, None: Es antwortet niemand."""
+        if self.key:
+            try:
+                got = await self.http.json("GET", f"{TOMTOM}/search/2/reverseGeocode/{lat:.5f},{lon:.5f}.json", timeout=10, params={"key": self.key, "language": "de-DE"})
+                a = (got.get("addresses") or [{}])[0].get("address") or {}
+                name = ", ".join(x for x in (a.get("streetName"), a.get("municipality")) if x)
+                if name:
+                    return name[:80]
+            except (ProviderError, AttributeError) as e:
+                LOG.info("TomTom-Adresse: %s", e)
+        try:
+            got = await self.http.json("GET", PHOTON_BACK, timeout=10, polite=0.3, params={"lat": f"{lat:.5f}", "lon": f"{lon:.5f}", "lang": "de"})
+            p = ((got.get("features") or [{}])[0]).get("properties") or {}
+            return ", ".join(x for x in (p.get("street") or p.get("name"), p.get("city") or p.get("county")) if x)[:80]
+        except (ProviderError, AttributeError) as e:
+            LOG.info("Photon-Adresse: %s", e)
+            return None
+
     # ---------- Wetter ----------
 
     async def weather(self, points, when=None):
@@ -680,7 +700,7 @@ def parse_tomtom_places(data):
         name = (r.get("poi") or {}).get("name") or a.get("freeformAddress") or ""
         sub = a.get("freeformAddress", "") if (r.get("poi") or {}).get("name") else a.get("countrySubdivision", "")
         if name:
-            out.append({"name": name[:80], "sub": sub[:100], "lat": r["position"]["lat"], "lon": r["position"]["lon"]})
+            out.append({"name": name[:80], "sub": sub[:100], "lat": r["position"]["lat"], "lon": r["position"]["lon"], "town": r.get("type") == "Geography"})
     return out
 
 
@@ -701,7 +721,7 @@ def parse_photon(data):
         if (name, sub) in seen:
             continue
         seen.add((name, sub))
-        out.append({"name": name[:80], "sub": sub[:100], "lat": c[1], "lon": c[0]})
+        out.append({"name": name[:80], "sub": sub[:100], "lat": c[1], "lon": c[0], "town": p.get("osm_key") == "place"})
     return out
 
 
@@ -711,7 +731,7 @@ def parse_nominatim(data):
         full = r.get("display_name", "")
         name = r.get("name") or full.split(",")[0]
         rest = full[len(name):].lstrip(", ") if full.startswith(name) else full
-        out.append({"name": name[:80], "sub": rest[:100], "lat": float(r["lat"]), "lon": float(r["lon"])})
+        out.append({"name": name[:80], "sub": rest[:100], "lat": float(r["lat"]), "lon": float(r["lon"]), "town": r.get("category") in ("place", "boundary")})
     return out
 
 
