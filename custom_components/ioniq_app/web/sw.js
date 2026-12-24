@@ -1,6 +1,6 @@
 // Hält die Oberfläche offline bereit. Daten kommen immer frisch vom Server.
-const CACHE = "ioniq-1.1.0";
-const SHELL = ["/ioniq/", "/ioniq/static/app.css?v=1.1.0", "/ioniq/static/app.js?v=1.1.0", "/ioniq/static/vendor/inter.woff2", "/ioniq/static/icons/icon-192.png"];
+const CACHE = "ioniq-1.1.1";
+const SHELL = ["/ioniq/", "/ioniq/static/app.css?v=1.1.1", "/ioniq/static/app.js?v=1.1.1", "/ioniq/static/vendor/inter.woff2", "/ioniq/static/icons/icon-192.png"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x.startsWith("ioniq-") && x !== CACHE).map((x) => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener("fetch", (e) => {
