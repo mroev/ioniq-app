@@ -29,7 +29,7 @@ class ChargeNeeded(IoniqEntity, BinarySensorEntity):
     """An, wenn der Akku für die Termine der nächsten zwei Tage nicht reicht."""
 
     _attr_icon = "mdi:battery-alert-variant-outline"
-    _unrecorded_attributes = frozenset({"text", "to", "need", "place"})
+    _unrecorded_attributes = frozenset({"title", "text", "to", "need", "place"})
 
     @property
     def is_on(self):
@@ -38,4 +38,4 @@ class ChargeNeeded(IoniqEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self):
         c = self.hub.agenda.need()
-        return {k: c[k] for k in ("text", "to", "need", "place", "day")} if c else None
+        return {k: c[k] for k in ("title", "text", "to", "need", "place", "day")} if c else None

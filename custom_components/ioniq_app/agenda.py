@@ -220,19 +220,19 @@ class Agenda:
         return self.store.settings["plan"]["arrival_soc"]
 
     def _charge(self, ways, now):
-        """Reicht der Akku bis zum Ende des Tages? Wenn nicht: wie voll er vorher sein muss."""
+        """Reicht der Akku für heute und morgen? Wenn nicht: wie voll er vorher sein muss. Alles Spätere hat noch Zeit."""
         car = self.car.state or {}
         soc, reserve = car.get("soc"), self.reserve
         if soc is None or not ways:
             return None
-        used = 0.0
+        last = local(now).date() + dt.timedelta(days=1)
         for day in sorted({local(w["ts"]).date() for w in ways}):
-            today = [w for w in ways if local(w["ts"]).date() == day]
-            used += sum(w["pct"] for w in today)
-            if soc - used < reserve:
+            so_far = [w for w in ways if local(w["ts"]).date() <= day]
+            used = sum(w["pct"] for w in so_far)
+            if day <= last and soc - used < reserve:
                 goal = math.ceil((used + reserve) / 5) * 5
-                return {"day": day.isoformat(), "need": round(used), "to": min(100, goal), "over": goal > 100, "km": round(sum(w["km"] for w in today)),
-                        "by": int(min(w["ts"] for w in today)), "place": max(today, key=lambda w: w["km"])["place"], "soc": round(soc), "end": round(soc - used)}
+                return {"day": day.isoformat(), "need": round(used), "to": min(100, goal), "over": goal > 100, "km": round(sum(w["km"] for w in so_far)), "both": local(so_far[0]["ts"]).date() < day,
+                        "by": int(min(w["ts"] for w in so_far if local(w["ts"]).date() == day)), "place": max(so_far, key=lambda w: w["km"])["place"], "soc": round(soc)}
         return None
 
     async def _leg(self, a, b, depart, now):
@@ -333,7 +333,7 @@ class Agenda:
         if self.s["charge"] and c and 18 <= local(now).hour < 22 and c["by"] - now < 30 * 3600 and not car.get("plugged") and not car.get("charging") and "laden" + c["day"] not in sent:
             sent["laden" + c["day"]] = int(now)
             cheap = self.chargers.cheapest()
-            await self.trip.push("Unterwegs laden einplanen" if c["over"] else "Heute noch laden", self.charge_text(now) + (f" Günstig in der Nähe: {cheap['name']}, {cheap['ct']:.0f} ct." if cheap else ""),
+            await self.trip.push("Laden einplanen" if c["over"] else "Heute noch laden", self.charge_text(now) + (f" Günstig in der Nähe: {cheap['name']}, {cheap['ct']:.0f} ct." if cheap else ""),
                                  tag="agenda", channel="Ioniq Termine", icon="mdi:battery-alert-variant-outline", path="/ioniq-app#route" if c["over"] else "/ioniq-app#laden")
         if sent != old:
             self.store.put("agenda_sent", sent)
@@ -348,16 +348,17 @@ class Agenda:
     def charge_text(self, now=None):
         c = self.charge
         days = (dt.date.fromisoformat(c["day"]) - local(now or self.clock()).date()).days
-        when = "heute" if days <= 0 else "morgen" if days == 1 else "übermorgen"
-        out = f"Für {when} ({c['place']}, {c['km']} km) brauchst du rund {c['need']} %, im Akku sind {c['soc']} %. "
-        return out + ("Das geht nur mit einem Ladestopp unterwegs." if c["over"] else f"Bis {c['to']} % laden reicht mit Reserve.")
+        when = f"{'heute' if days <= 0 else 'heute und morgen' if c['both'] else 'morgen'} ({c['place']}, {c['km']} km)"
+        if c["over"]:
+            return f"Für {when} reicht eine volle Ladung nicht. " + ("Lade zwischendurch nach." if c["both"] else "Plane unterwegs einen Ladestopp ein.")
+        return f"Für {when} brauchst du rund {c['need']} %, im Akku sind {c['soc']} %. Bis {c['to']} % laden reicht mit Reserve."
 
     def need(self):
         """Muss vorher noch geladen werden? Nicht, wenn das Auto gerade weit genug lädt."""
         c, car = self.charge, self.car.state or {}
         if not c or c["by"] < self.clock() - 3600 or car.get("charging") and not c["over"] and (car.get("limit_ac") or 100) >= c["to"]:
             return None
-        return c | {"text": self.charge_text()}
+        return c | {"title": "Laden einplanen" if c["over"] else f"Bis {c['to']} % laden", "text": self.charge_text()}
 
     def view(self):
         now = self.clock()
