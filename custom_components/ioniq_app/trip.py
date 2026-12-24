@@ -315,14 +315,15 @@ class Trip:
         eta = (self.secs(stop["s"]) - self.secs(t["s"])) / 60
         if eta <= 25 and notify["precondition"] and stop["kw"] >= 100 and t["plan"]["weather"]["temp"] < 15 and self._once(f"warm{stop['id']}"):
             await self.push("Akku vorheizen", f"In {eta:.0f} min lädst du bei {stop['name']}. Jetzt im Auto unter Laden die Batteriekonditionierung starten.", tag="warm")
-        if eta <= 20 and self.providers.key and now - t["sent"].get("avail", 0) > 300:
+        if eta <= 25 and (self.providers.key or stop.get("src") == "open") and now - t["sent"].get("avail", 0) > 300:
             t["sent"]["avail"] = now
             got = await self.providers.availability(stop)
             if got:
                 stop["avail"] = got
-                if got["free"] == 0 and self._once(f"full{stop['id']}"):
+                broken = got.get("down", 0) >= got["total"]
+                if got["free"] == 0 and self._once(f"{'down' if broken else 'full'}{stop['id']}"):
                     t["exclude"].append(stop["id"])
-                    if not await self._replan(f"{stop['name']} ist belegt", max_extra=15):
+                    if not await self._replan(f"{stop['name']} ist {'gestört' if broken else 'belegt'}", max_extra=None if broken else 15):
                         t["exclude"].remove(stop["id"])
 
     def _once(self, key):
@@ -352,7 +353,7 @@ class Trip:
         try:
             plan = await self.planner.plan({"lat": p["lat"], "lon": p["lon"], "name": "Aktuelle Position"}, t["dest"], max(1.0, level),
                                            arrival_soc=t["plan"]["arrival_target"], exclude=t["exclude"], pin=pin,
-                                           extra=t["factor"] / self.planner.factor(), now=now)
+                                           extra=t["factor"] / self.planner.factor(), now=now, only=t["plan"].get("only") or (), strategy=t["plan"].get("strategy"))
         except PlanError as e:
             t["off"] = 0
             if low is not None:
@@ -384,8 +385,8 @@ class Trip:
         if not plan["stops"]:
             return f"Ohne Laden bis zum Ziel, Ankunft mit {plan['arrival_soc']:.0f} %."
         s = plan["stops"][0]
-        where = s["addr"].split(",")[-1].strip()
-        return f"Laden bei {s['name']}{' in ' + where if where else ''} bis {s['soc1']:.0f} %, rund {s['min']:.0f} min. Ankunft mit {plan['arrival_soc']:.0f} %."
+        where = "" if s.get("land") == "NL" else s["addr"].split(",")[-1].strip()  # dort fehlt der Ort in der Adresse
+        return f"Laden bei {s['name']}{' in ' + where if where else ''} bis {s['soc1']:.0f} %, rund {s['min']:.0f} min, {s['ct']:.0f} ct. Ankunft mit {plan['arrival_soc']:.0f} %."
 
     # ---------- Handy ----------
 
@@ -442,7 +443,7 @@ class Trip:
                 lvl -= self.pct(pos, s["s"])
             mins = energy.charge_minutes(veh, s["kw"], max(0, lvl), max(lvl, goal), chill)
             if k == 0:
-                nxt = {"id": s["id"], "name": s["name"], "addr": s["addr"], "lat": s["lat"], "lon": s["lon"], "kw": s["kw"], "count": s["count"], "avail": s.get("avail"),
+                nxt = {"id": s["id"], "name": s["name"], "addr": s["addr"], "lat": s["lat"], "lon": s["lon"], "kw": s["kw"], "count": s["count"], "avail": s.get("avail"), "ct": s.get("ct"), "how": s.get("ct_label", ""),
                        "km": round((s["s"] - t["s"]) / 1000, 1), "min": round((self.secs(s["s"]) - self.secs(t["s"])) / 60), "soc": round(lvl), "goal": goal,
                        "charge_min": math.ceil(mins)}
             load += mins + (0 if charging and k == 0 else p["overhead_min"])

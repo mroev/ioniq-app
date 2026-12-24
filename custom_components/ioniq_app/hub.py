@@ -13,8 +13,10 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 
 from .bridge import Bridge
 from .car import CarService
+from .chargers import Chargers
 from .const import SIGNAL
 from .fuel import Fuel
+from .opendata import OpenData
 from .planner import Planner
 from .providers import Http, Providers
 from .store import Store
@@ -25,14 +27,16 @@ type IoniqEntry = ConfigEntry[Hub]
 
 
 class Hub:
-    def __init__(self, hass: HomeAssistant, store: Store) -> None:
-        self.hass, self.store = hass, store
+    def __init__(self, hass: HomeAssistant, store: Store, open_: OpenData) -> None:
+        self.hass, self.store, self.open = hass, store, open_
         self.bridge = Bridge(hass)
-        self.providers = Providers(Http(async_get_clientsession(hass)), store)
+        self.open.http = Http(async_get_clientsession(hass))
+        self.providers = Providers(self.open.http, store, self.open)
         self.car = CarService(store, self.bridge, self.providers)
         self.planner = Planner(store, self.providers, self.car.factor)
         self.trip = Trip(store, self.planner, self.providers, self.car, self.bridge)
         self.fuel = Fuel(store, self.providers.http, self.car)
+        self.chargers = Chargers(store, self.providers, self.car, self.planner, self.bridge)
         self._busy = asyncio.Lock()
         self._watch = None
         self._watched = ()
@@ -44,6 +48,7 @@ class Hub:
 
     async def _tick(self, _now=None):
         self.hass.async_create_background_task(self.fuel_tick(), "ioniq_app Tankpreise")
+        self.hass.async_create_background_task(self.charger_tick(), "ioniq_app Ladesäulen")
         if self._busy.locked():
             return
         async with self._busy:
@@ -63,6 +68,13 @@ class Hub:
                 async_dispatcher_send(self.hass, SIGNAL)
         except Exception:  # noqa: BLE001
             LOG.exception("Tankpreise fehlgeschlagen")
+
+    async def charger_tick(self):
+        try:
+            if await self.chargers.tick():
+                async_dispatcher_send(self.hass, SIGNAL)
+        except Exception:  # noqa: BLE001
+            LOG.exception("Ladesäulen fehlgeschlagen")
 
     @callback
     def _rewatch(self):

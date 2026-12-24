@@ -9,9 +9,8 @@ import logging
 import time
 from zoneinfo import ZoneInfo
 
-from . import energy
+from . import energy, prices
 from .geo import dist
-from .store import tariff
 
 LOG = logging.getLogger("ioniq.car")
 TZ = ZoneInfo("Europe/Berlin")
@@ -279,6 +278,10 @@ class CarService:
             return None
         return a["latitude"], a["longitude"], stamp(s.get("last_updated")) or 0, a.get("gps_accuracy") or 50
 
+    def reported(self, entity_id):
+        """Letzte Meldung eines Handys, auch wenn sich der Ort nicht geändert hat."""
+        return stamp((self.bridge.get(entity_id) or {}).get("last_reported"))
+
     # ---------- Verlauf ----------
 
     def record(self, s, now):
@@ -304,6 +307,8 @@ class CarService:
         if open_ is None and (s["charging"] or rising >= 2):
             open_ = {"start": last["ts"] if rising >= 2 else ts, "soc0": last["soc"] if rising >= 2 else s["soc"], "lat": s["lat"] or last["lat"],
                      "lon": s["lon"] or last["lon"], "peak_kw": 0, "end": ts, "soc1": s["soc"]}
+            if self.providers and open_["lat"] is not None:
+                self.providers.learn(open_["lat"], open_["lon"])
         if open_ is None:
             return
         open_["peak_kw"] = max(open_["peak_kw"], s["power_kw"] or 0)
@@ -328,14 +333,14 @@ class CarService:
         self.add_charge(int(start), int(end), a["start_soc"], a["end_soc"], kwh=a.get("battery_energy_kwh"), lat=s["lat"], lon=s["lon"],
                         peak=a.get("average_input_power_kw") or 0, exact=True)
 
-    def place(self, lat, lon):
+    def place(self, lat, lon, dc=True):
         """(Name, Säule oder None) zu einer Position."""
         if lat is None or lon is None:
             return "Unbekannt", None
         home = self.zone_home()
         if home and dist((lat, lon), (home["lat"], home["lon"])) <= home["radius"] + 100:
             return "Zuhause", None
-        station = self.providers.nearest_known(lat, lon) if self.providers else None
+        station = self.providers.nearest_known(lat, lon, dc=dc) if self.providers else None
         if station:
             return station["name"], station
         for p in self.store.settings["places"]:
@@ -359,11 +364,10 @@ class CarService:
             self.store.run("UPDATE charges SET key=?, start=?, end=?, soc0=?, soc1=?, kwh=?, kwh_in=CASE WHEN ? THEN kwh_in ELSE ? END, exact=1 WHERE id=?",
                            (f"x{start}", start, end, soc0, soc1, kwh, keep, kwh_in, near["id"]))
             return near["id"]
-        place, _ = self.place(lat, lon)
-        day = dt.datetime.fromtimestamp(start, TZ).date().isoformat()
-        ct, label, known = tariff(self.store.settings, place, day)
-        if not known and not dc:
-            label = "geschätzt"
+        place, station = self.place(lat, lon, dc)
+        station = station or {}
+        offer = prices.offer(self.store.settings, place, station.get("kw") or (100 if dc else 11), start, station.get("tar") or (), station.get("land") or "DE")
+        ct, label = round(prices.cost(offer, kwh_in, (end - start) / 60) / kwh_in * 100, 1), offer["how"]
         self.store.run("INSERT OR IGNORE INTO charges(key,start,end,soc0,soc1,kwh,kwh_in,place,lat,lon,ct,exact,label) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (("x" if exact else "r") + str(start), start, end, soc0, soc1, kwh, kwh_in, place, lat, lon, ct, int(exact), label))
         return self.store.one("SELECT id FROM charges ORDER BY id DESC LIMIT 1")["id"]

@@ -20,13 +20,13 @@ DEFAULTS = {
         "arrival_soc": 15,
         "min_stop_soc": 10,
         "max_charge_soc": 80,
-        "min_power_kw": 100,
+        "min_power_kw": 50,
         "cruise_kmh": 120,
         "overhead_min": 5,
         "strategy": "balanced",
         "precondition": True,
         "prefer": ["EnBW", "EWE Go"],
-        "avoid": ["Tesla"],
+        "avoid": [],
     },
     "consumption": {"mode": "auto", "manual_factor": 1.0},
     "leasing": {
@@ -39,17 +39,8 @@ DEFAULTS = {
         "tolerance_km": 2500,
         "under_max_km": 10000,
     },
-    # Preise in ct/kWh, Stand 24.12.2026. "to" und "from" sind Datumsgrenzen (einschließlich).
-    "tariffs": [
-        {"match": "Zuhause", "ct": 30.0, "label": "Netzstrom"},
-        {"match": "EnBW", "ct": 54.0, "label": "EnBW mobility+ S"},
-        {"match": "EWE Go HOCHTIEF", "ct": 62.0, "label": "EWE Go Partner"},
-        {"match": "EWE Go", "ct": 52.0, "label": "EWE Go"},
-        {"match": "Lidl", "ct": 27.0, "label": "Lidl Plus", "to": "2026-12-31"},
-        {"match": "Lidl", "ct": 42.0, "label": "Lidl Plus", "from": "2027-01-01"},
-        {"match": "Allego", "ct": 59.0, "label": "Allego Smart"},
-        {"match": "IONITY", "ct": 72.0, "label": "ohne Vertrag"},
-    ],
+    # Eigene Preise in ct/kWh. Die Tarife der Betreiber kennt prices.py. "to" und "from" sind Datumsgrenzen (einschließlich).
+    "tariffs": [{"match": "Zuhause", "ct": 30.0, "label": "Netzstrom"}],
     "tariff_default_ct": 69.0,
     "notify": {
         "phone": "",
@@ -67,6 +58,9 @@ DEFAULTS = {
     "fuel_key": "",
     "fuel": {"radius_km": 15, "follow": True},
 }
+
+# Bis Version 1.2 standen die Betreiberpreise als eigene Zeilen in den Einstellungen
+OLD_TARIFFS = {("EnBW", 54.0), ("EWE Go HOCHTIEF", 62.0), ("EWE Go", 52.0), ("Lidl", 27.0), ("Lidl", 42.0), ("Allego", 59.0), ("IONITY", 72.0)}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -94,6 +88,18 @@ def merge(base, extra):
     return out
 
 
+def upgrade(saved):
+    """Alte Voreinstellungen, die niemand geändert hat, auf den neuen Stand bringen."""
+    plan = saved.get("plan") or {}
+    if plan.get("min_power_kw") == 100:
+        plan["min_power_kw"] = 50
+    if plan.get("avoid") == ["Tesla"]:
+        plan["avoid"] = []
+    if isinstance(saved.get("tariffs"), list):
+        saved["tariffs"] = [t for t in saved["tariffs"] if (t.get("match"), t.get("ct")) not in OLD_TARIFFS]
+    return saved
+
+
 class Store:
     def __init__(self, path):
         if path != ":memory:":
@@ -104,7 +110,13 @@ class Store:
         self.db.executescript(SCHEMA)
         if path != ":memory:":
             os.chmod(path, 0o600)
-        self._settings = merge(DEFAULTS, self.get("settings", {}))
+        saved = self.get("settings", {})
+        if self.get("settings_version", 1) < 2:
+            saved = upgrade(saved)
+            if saved:
+                self.put("settings", saved)
+            self.put("settings_version", 2)
+        self._settings = merge(DEFAULTS, saved)
 
     def close(self):
         self.db.close()
@@ -248,12 +260,3 @@ def validate(patch):
                 raise Invalid(f"{KEYS[key]}-Schlüssel: nur Buchstaben, Ziffern und Striche")
             out[key] = value
     return out
-
-
-def tariff(settings, name, day):
-    """(ct/kWh, Bezeichnung, bekannt) für einen Betreiber am Tag JJJJ-MM-TT."""
-    low = (name or "").lower()
-    for row in settings["tariffs"]:
-        if row["match"].lower() in low and row.get("from", "") <= day <= row.get("to", "9999"):
-            return row["ct"], row["label"], True
-    return settings["tariff_default_ct"], "geschätzt", False

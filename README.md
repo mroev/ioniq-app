@@ -7,9 +7,9 @@ Privates Projekt, steht in keiner Verbindung zu Hyundai.
 ## Was sie kann
 
 - **Auto:** Akku, Reichweite nach eigenem Verbrauch, Türen, Reifendruck, Kilometerstand
-- **Route:** Ladestopps nach Akkustand, Tempo, Wetter, Ladekurve und Strompreis, Übergabe an Google Maps
+- **Route:** Ladestopps nach Akkustand, Tempo, Wetter, Ladekurve und echtem Preis, mit Vergleich von empfohlener, günstigster und schnellster Lösung, allen Säulen am Weg und Übergabe an Google Maps
 - **Fahrt:** rechnet den Akku mit, erkennt Mehrverbrauch und Abweichungen, plant neu und schickt eine Mitteilung
-- **Laden:** Protokoll mit Energie und Kosten je Ladung
+- **Laden:** Säulen in der Nähe auf Karte und Liste mit Preis, freien Plätzen, Öffnungszeit und den Kosten bis zum Ladeziel, dazu das Protokoll mit Energie und Kosten je Ladung
 - **Leasing:** erlaubte gegen gefahrene Kilometer, Prognose bis zum Vertragsende
 - **Tankpreise:** alle Tankstellen im Umkreis von bis zu 25 km als Sensoren für Karte und Liste, unterwegs um das Handy statt um das Zuhause. Braucht einen eigenen, kostenlosen Schlüssel von [Tankerkönig](https://onboarding.tankerkoenig.de), Eingabe in der App unter „Mehr“ → „Tankpreise“
 
@@ -46,7 +46,32 @@ Eine davon reicht:
 
 Tankpreise liefert Tankerkönig, höchstens alle zehn Minuten.
 
-Ohne Schlüssel nutzt die App OSRM, OpenStreetMap (Overpass, Photon) und Open-Meteo. Mit einem kostenlosen TomTom-Schlüssel kommen Verkehr und mehr Säulen dazu.
+### Ladesäulen
+
+Preise und Belegung kommen aus offenen Daten, ohne Schlüssel:
+
+- Deutschland: [Open ChargePoint DataBase von MobiData BW](https://mobidata-bw.de/dataset/e-ladesaulen), Datenlizenz Deutschland – Namensnennung – Version 2.0. Dort melden die Betreiber selbst, bundesweit
+- Niederlande: [NDW](https://opendata.ndw.nu), CC0
+- Andere Länder und Lücken: OpenStreetMap, mit Schlüssel auch TomTom, dann meist ohne Preis
+
+Die Daten werden in Kacheln geholt, nur wo sie gebraucht werden, und liegen in `.cache/ioniq_app`, also nicht im Backup.
+
+Als Preis zählt der günstigste Weg ohne Grundgebühr: ein eigener Preis aus der App („Mehr“ → „Strompreise“), der App-Tarif des Betreibers oder der Preis direkt an der Säule samt Start- und Zeitgebühr. Die App-Tarife stehen mit Datum in `prices.py`. Gemeldete Preise können falsch oder veraltet sein, verbindlich ist die Anzeige an der Säule.
+
+Supermärkte ohne Angabe gelten Montag bis Samstag von 7 bis 21 Uhr als offen. Danach sind sie als „evtl. aus“ markiert, und der Planer weicht aus.
+
+Bevorzugte Betreiber bekommen einen kleinen Vorsprung. Liegt keiner davon am Weg oder reicht ein Filter nicht, plant die App mit allen und sagt es dazu.
+
+### Standort
+
+Die App von Home Assistant für Android beantwortet die Ortung im Browser nicht. Dort nimmt die App den Standort, den Home Assistant vom Handy kennt, und fragt ihn vorher frisch ab.
+
+Ohne Schlüssel nutzt die App außerdem OSRM, OpenStreetMap (Overpass, Photon) und Open-Meteo. Mit einem kostenlosen TomTom-Schlüssel kommen Verkehr und die Belegung weiterer Säulen dazu.
+
+### Sensoren
+
+- `Laden am günstigsten`: niedrigster Preis eines offenen Schnellladers im Umkreis von 15 km, mit Betreiber, Adresse und Entfernung
+- `Schnelllader offen`: Anzahl, im Attribut `stations` die Liste für Karte und Dashboards
 
 ## Karte mit Nadeln
 

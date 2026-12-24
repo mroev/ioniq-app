@@ -1,8 +1,8 @@
 """Externe Dienste: Route, Ladesäulen, Ortssuche, Wetter.
 
-Ohne Schlüssel laufen OSRM, Overpass (OpenStreetMap), Photon/Nominatim und Open-Meteo.
-Mit TomTom-Schlüssel kommen Verkehr, bessere Säulendaten und, falls freigeschaltet, die Belegung dazu.
-Fällt TomTom aus, geht es ohne weiter.
+Ohne Schlüssel laufen OSRM, die offenen Säulendaten (opendata.py), Overpass (OpenStreetMap), Photon/Nominatim und Open-Meteo.
+Mit TomTom-Schlüssel kommt der Verkehr dazu, dazu Säulen und Belegung dort, wo es keine offenen Daten gibt.
+Fällt ein Dienst aus, geht es ohne ihn weiter.
 """
 
 import asyncio
@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 import aiohttp
 
+from . import opendata
 from .const import VERSION
 from .geo import at, bearing, cumulative, decode, dist, interp, project, simplify
 
@@ -69,7 +70,13 @@ class Http:
         self._last = {}
         self._locks = {}
 
-    async def json(self, method, url, *, timeout=20, polite=0.0, limit=30_000_000, again=True, **kw):
+    async def json(self, method, url, **kw):
+        try:
+            return json.loads(await self.raw(method, url, **kw))
+        except ValueError:
+            raise ProviderError(f"{url.split('/')[2]} liefert keine lesbare Antwort") from None
+
+    async def raw(self, method, url, *, timeout=20, polite=0.0, limit=30_000_000, again=True, **kw):
         host = url.split("/")[2]
         if url.startswith(TOMTOM):  # kostenlos sind fünf Anfragen je Sekunde
             polite = 0.25
@@ -84,7 +91,7 @@ class Http:
             async with self.session.request(method, url, headers=self.headers, timeout=aiohttp.ClientTimeout(total=timeout), **kw) as r:
                 if r.status == 429 and again:  # zu viele Anfragen je Sekunde: kurz warten, dann ein zweiter Versuch
                     await asyncio.sleep(1.2)
-                    return await self.json(method, url, timeout=timeout, polite=polite, limit=limit, again=False, **kw)
+                    return await self.raw(method, url, timeout=timeout, polite=polite, limit=limit, again=False, **kw)
                 if r.status != 200:
                     raise ProviderError(f"{host} antwortet mit Status {r.status}")
                 # content.read(n) liefert nur, was schon da ist. Große Antworten kommen in Stücken
@@ -93,11 +100,9 @@ class Http:
                     raw += chunk
                     if len(raw) > limit:
                         raise ProviderError(f"{host} schickt zu viele Daten")
-                return json.loads(raw)
+                return bytes(raw)
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
             raise ProviderError(f"{host} ist nicht erreichbar ({type(e).__name__})") from None
-        except ValueError:
-            raise ProviderError(f"{host} liefert keine lesbare Antwort") from None
 
 
 # ---------- Route ----------
@@ -180,23 +185,25 @@ def parse_tomtom_route(data, cruise):
 
 
 class Providers:
-    def __init__(self, http, store):
-        self.http, self.store = http, store
+    def __init__(self, http, store, open_=None):
+        self.http, self.store, self.open = http, store, open_
         self.notes = {}
 
     @property
     def key(self):
         return self.store.settings["tomtom_key"]
 
-    async def route(self, points, cruise, free=False):
-        """points: Start, Zwischenstopps, Ziel. free=True lässt TomTom aus."""
+    async def route(self, points, cruise, free=False, depart=None):
+        """points: Start, Zwischenstopps, Ziel. free=True lässt TomTom aus. depart: Abfahrt später, als Zeitstempel."""
         if self.key and not free:
             try:
                 path = ":".join(f"{a:.6f},{b:.6f}" for a, b in points)
-                data = await self.http.json("GET", f"{TOMTOM}/routing/1/calculateRoute/{path}/json", params=[
-                    ("key", self.key), ("traffic", "true"), ("travelMode", "car"), ("routeType", "fastest"),
-                    ("extendedRouteRepresentation", "distance"), ("extendedRouteRepresentation", "travelTime"),
-                    ("vehicleMaxSpeed", str(int(cruise) + 10))])
+                params = [("key", self.key), ("traffic", "true"), ("travelMode", "car"), ("routeType", "fastest"),
+                          ("extendedRouteRepresentation", "distance"), ("extendedRouteRepresentation", "travelTime"),
+                          ("vehicleMaxSpeed", str(int(cruise) + 10))]
+                if depart:
+                    params.append(("departAt", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(depart))))
+                data = await self.http.json("GET", f"{TOMTOM}/routing/1/calculateRoute/{path}/json", params=params)
                 self.notes.pop("tomtom", None)
                 return parse_tomtom_route(data, cruise)
             except (ProviderError, KeyError, TypeError, ValueError) as e:
@@ -215,31 +222,80 @@ class Providers:
 
     # ---------- Ladesäulen ----------
 
-    async def stations(self, route, corridor_m=3000, min_kw=50):
+    async def stations(self, route, corridor_m=3000, min_kw=50, fresh=1200):
         """Säulen mit CCS entlang der Route. Rückgabe: (Liste, Quelle).
 
-        OpenStreetMap wird immer gefragt, TomTom mit Schlüssel dazu: Beide kennen Säulen, die dem anderen fehlen."""
+        Zuerst zählen die offenen Daten: Dort melden die Betreiber selbst, mit Preis und Belegung. TomTom und OpenStreetMap
+        ergänzen, was dort fehlt, und springen in den übrigen Ländern ein."""
+        near = asyncio.create_task(self.open.along(route.points, route.cum, corridor_m, fresh)) if self.open else None
         free = asyncio.create_task(self._overpass(route, corridor_m))
-        paid = []
-        if self.key:
-            try:
-                paid = await self._tomtom_stations(route, min_kw, 480 if corridor_m <= 3000 else 1500)
-                self._remember(paid)
-            except (ProviderError, KeyError, TypeError, ValueError) as e:
-                LOG.warning("TomTom-Säulen: %s", e)
+        paid = asyncio.create_task(self._tomtom_stations(route, min_kw, 480 if corridor_m <= 5000 else 1500)) if self.key else None
+        found, used, share = [], [], 0.0
         try:
-            found = await (asyncio.wait_for(free, 8) if paid else free)  # ist TomTom da, wird auf Overpass nicht lange gewartet
-            self._remember(found)
-            found = [s for s in found if s["kw"] >= min_kw]
-            return (join(paid, found), "TomTom, OpenStreetMap") if paid else (found, "OpenStreetMap")
-        except (ProviderError, TimeoutError) as e:
+            if near:
+                try:
+                    sites, share = await near
+                    found = [self._site(s) for s in sites if not s["ac"] and s["kw"] >= min_kw]
+                    if found:
+                        used.append("offene Daten")
+                except Exception as e:  # noqa: BLE001 - die anderen Quellen reichen für einen Plan
+                    LOG.warning("Offene Säulendaten: %s", e)
             if paid:
-                return paid, "TomTom"
-            LOG.warning("Overpass: %s", e)
-            known = [s for s in self.cached(route, corridor_m) if s["kw"] >= min_kw]
-            if known:
-                return known, "Zwischenspeicher"
-            raise ProviderError("Die Ladesäulen lassen sich gerade nicht laden") from None
+                try:
+                    extra = await paid
+                    self._remember(extra)
+                    found = join(found, extra)
+                    if extra:
+                        used.append("TomTom")
+                except (ProviderError, KeyError, TypeError, ValueError) as e:
+                    LOG.warning("TomTom-Säulen: %s", e)
+            try:
+                # Overpass ist oft langsam. Sind schon genug Säulen da, gibt es nur eine kurze Frist
+                extra = await asyncio.wait_for(asyncio.shield(free), 1.5 if share > 0.9 else 8 if found else 40)
+                self._remember(extra)
+                found = join(found, [s for s in extra if s["kw"] >= min_kw])
+                used.append("OpenStreetMap")
+            except (ProviderError, TimeoutError) as e:
+                if not found or share < 0.9:
+                    LOG.warning("Overpass: %s", str(e) or "zu langsam")
+                free.add_done_callback(self._late)
+                known = [s for s in self.cached(route, corridor_m) if s["kw"] >= min_kw]
+                if not found and known:
+                    used.append("Zwischenspeicher")
+                found = join(found, known)
+        finally:
+            for task in (near, paid):
+                if task and not task.done():
+                    task.cancel()
+        if not found:
+            raise ProviderError("Die Ladesäulen lassen sich gerade nicht laden")
+        return found, ", ".join(used) or "Zwischenspeicher"
+
+    def _late(self, task):
+        """Kommt die Antwort von OpenStreetMap erst später, hilft sie beim nächsten Plan."""
+        if not task.cancelled() and task.exception() is None:
+            self._remember(task.result())
+
+    def _site(self, s):
+        """Säule aus den offenen Daten in der Form, die der Planer kennt."""
+        return s | {"kw_known": True, "hours": "", "tar": self.open.prices(s)}
+
+    async def near(self, lat, lon, radius_m, fresh=1200, budget=8.0):
+        """Alle Säulen im Umkreis, auch langsame. Rückgabe: (Liste, vollständig)."""
+        found, share = [], 0.0
+        if self.open:
+            sites, share = await self.open.area(sorted(opendata.around(lat, lon, radius_m)), fresh, budget)
+            found = [self._site(s) for s in sites]
+        if share < 0.5:  # anderes Land oder keine Antwort
+            try:
+                query = f'[out:json][timeout:20];nwr["amenity"="charging_station"]["socket:type2_combo"](around:{int(radius_m)},{lat:.4f},{lon:.4f});out center tags;'
+                extra = parse_overpass(await self._first(query))
+                self._remember(extra)
+            except ProviderError:
+                dy, dx = radius_m / 111_000, radius_m / 111_000 / math.cos(math.radians(lat))
+                extra = [json.loads(r["data"]) for r in self.store.rows("SELECT data FROM stations WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?", (lat - dy, lat + dy, lon - dx, lon + dx))]
+            found = join(found, extra)
+        return [s | {"m": round(m)} for s in found if (m := dist((lat, lon), (s["lat"], s["lon"]))) <= radius_m], share >= 0.99
 
     async def _tomtom_stations(self, route, min_kw, max_detour=480):
         """Die Suche liefert höchstens 20 Treffer, deshalb stückweise. Ohne categorySet: Mit 7309 kommt hier immer eine leere Liste."""
@@ -315,19 +371,28 @@ class Providers:
                 out.append(s)
         return out
 
-    def nearest_known(self, lat, lon, within_m=200):
+    def nearest_known(self, lat, lon, within_m=200, dc=True):
+        """Säule, an der das Auto gerade steht. Fragt nur, was schon gespeichert ist."""
         rows = self.store.rows("SELECT data FROM stations WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
                                (lat - 0.004, lat + 0.004, lon - 0.006, lon + 0.006))
-        best = None
-        for row in rows:
-            s = json.loads(row["data"])
-            d = dist((lat, lon), (s["lat"], s["lon"]))
-            if d <= within_m and (best is None or d < best[0]):
-                best = (d, s)
-        return best[1] if best else None
+        known = [self._site(s) for s in self.open.stored(lat, lon, within_m)] if self.open else []
+        near = [(bool(s.get("ac")) == dc, dist((lat, lon), (s["lat"], s["lon"])), s) for s in known + [json.loads(row["data"]) for row in rows]]
+        return min((x for x in near if x[1] <= within_m), key=lambda x: x[:2], default=(0, 0, None))[2]
+
+    def learn(self, lat, lon):
+        """Umgebung im Hintergrund laden, damit eine Ladung unterwegs Namen und Preis bekommt."""
+        if self.open:
+            self.open.fetch_later(lat, lon)
 
     async def availability(self, station):
-        """Belegung über TomTom. None, wenn unbekannt oder nicht freigeschaltet."""
+        """Belegung vom Betreiber oder über TomTom. None, wenn unbekannt."""
+        if station.get("src") == "open" and self.open:
+            try:
+                now = await self.open.look(station)
+                if now and opendata.avail(now):
+                    return opendata.avail(now)
+            except ProviderError as e:
+                LOG.info("Belegung: %s", e)
         ref = station.get("avail_id")
         if not (self.key and ref):
             return None
@@ -370,14 +435,18 @@ class Providers:
 
     # ---------- Wetter ----------
 
-    async def weather(self, points):
+    async def weather(self, points, when=None):
         """Mittel aus drei Punkten der Strecke. Fällt es aus, gelten 10 °C ohne Wind."""
+        fields = "temperature_2m,wind_speed_10m,wind_direction_10m,precipitation"
+        params = {"latitude": ",".join(f"{p[0]:.3f}" for p in points), "longitude": ",".join(f"{p[1]:.3f}" for p in points), "wind_speed_unit": "ms"}
+        if when:
+            hour = time.strftime("%Y-%m-%dT%H:00", time.gmtime(when + 1800))
+            params |= {"hourly": fields, "start_hour": hour, "end_hour": hour}
+        else:
+            params["current"] = fields
         try:
-            data = await self.http.json("GET", METEO, timeout=8, params={
-                "latitude": ",".join(f"{p[0]:.3f}" for p in points), "longitude": ",".join(f"{p[1]:.3f}" for p in points),
-                "current": "temperature_2m,wind_speed_10m,wind_direction_10m,precipitation", "wind_speed_unit": "ms"})
-            return parse_meteo(data)
-        except (ProviderError, KeyError, TypeError, ZeroDivisionError) as e:
+            return parse_meteo(await self.http.json("GET", METEO, timeout=8, params=params))
+        except (ProviderError, KeyError, TypeError, ZeroDivisionError, IndexError) as e:
             LOG.warning("Wetter: %s", e)
             return Weather()
 
@@ -410,7 +479,26 @@ class Providers:
                 raise ProviderError("keine Antwort")
             return f"{w.temp:.0f} °C"
 
+        async def open_sites():
+            await self.open.tariffs("DE")
+            found, _ = await self.open.tiles(sorted(opendata.around(*a, 4000)), fresh=60, budget=20)
+            fast = [s for s in found if not s["ac"]]
+            if not fast:
+                raise ProviderError(self.open.trouble.get("DE") or "keine Antwort, der Planer nimmt OpenStreetMap")
+            return f"{len(fast)} Schnelllader, {sum(1 for s in fast if self.open.prices(s))} mit Preis"
+
+        async def open_nl():
+            await self.open.tariffs("NL")
+            found, _ = await self.open.tiles(sorted(opendata.around(52.15, 5.40, 4000)), fresh=60, budget=20)
+            fast = [s for s in found if not s["ac"] and s["land"] == "NL"]
+            if not fast:
+                raise ProviderError(self.open.trouble.get("NL") or "keine Antwort")
+            return f"{len(fast)} Schnelllader, {sum(1 for s in fast if self.open.prices(s))} mit Preis"
+
         await step("Route (OSRM)", free_route)
+        if self.open:
+            await step("Ladesäulen Deutschland (MobiData BW)", open_sites)
+            await step("Ladesäulen Niederlande (NDW)", open_nl)
         await step("Ladesäulen (OpenStreetMap)", free_stations)
         await step("Ortssuche", places)
         await step("Wetter", weather)
@@ -446,7 +534,8 @@ class Providers:
 NUM = re.compile(r"(\d+(?:[.,]\d+)?)")
 LEGAL = re.compile(r"\s*\b(GmbH( & Co\.? ?KG)?|mbH|AG|SE|KG|B\.?V\.?|S\.?A\.?|e\.? ?V\.?)\b\.?", re.I)
 KNOWN = ("EnBW", "EWE Go", "Aral pulse", "IONITY", "Fastned", "Allego", "Tesla", "Shell Recharge", "TotalEnergies", "E.ON", "Lidl", "Kaufland", "ALDI", "Mer", "Citywatt",
-         "Electra", "Pfalzwerke", "MAINGAU", "Vattenfall", "Westenergie")
+         "Electra", "Pfalzwerke", "MAINGAU", "Vattenfall", "Westenergie", "AVIA Volt", "ORLEN", "bp pulse", "Eulektro", "ChargePoint", "Tango", "Eneco", "E-Flux")
+ALIAS = {"de*ewe": "EWE Go", "ewe": "EWE Go"}
 
 
 def _num(text):
@@ -458,10 +547,20 @@ def _num(text):
 def operator(tags):
     """Kurzer, einheitlicher Name: „EnBW Energie Baden-Württemberg AG“ wird zu „EnBW“."""
     raw = [str(tags[k]) for k in ("brand", "network", "operator", "name") if tags.get(k)]
+    for r in raw:
+        if r.lower() in ALIAS:
+            return ALIAS[r.lower()]
+        if r.lower().startswith("essent"):
+            return "E.ON"
     for name in KNOWN:
         if any(re.match(re.escape(name) + r"\b", r, re.I) for r in raw):
             return name
     return (LEGAL.sub("", raw[0]).strip() or raw[0]) if raw else "Ladesäule"
+
+
+def brand(name):
+    """Betreibername aus den offenen Daten in der Schreibweise der App."""
+    return operator({"operator": " ".join(str(name or "").split())}) if name else ""
 
 
 def parse_overpass(data):
@@ -489,18 +588,39 @@ def parse_overpass(data):
 
 
 def join(first, second, within=150):
-    """Zwei Quellen zusammenlegen. Denselben Betreiber am selben Platz gibt es nur einmal, die Angaben ergänzen sich."""
+    """Zwei Quellen zusammenlegen. Denselben Betreiber am selben Platz gibt es nur einmal, die Angaben ergänzen sich.
+
+    Meldet der Betreiber selbst (offene Daten), fällt auch ein Eintrag mit anderem Namen am selben Fleck weg: Karten führen oft den Grundstückseigentümer."""
     out = [dict(s) for s in first]
+    cells = {}
+    for o in out:
+        cells.setdefault((round(o["lat"], 2), round(o["lon"], 2)), []).append(o)
     for s in second:
-        for o in out:
-            if o["name"].lower() == s["name"].lower() and dist((o["lat"], o["lon"]), (s["lat"], s["lon"])) < within:
-                o["count"] = max(o["count"] or 0, s["count"] or 0)
-                o["hours"] = o["hours"] or s["hours"]
-                if s["kw_known"] and (not o["kw_known"] or s["kw"] > o["kw"]):
-                    o["kw"], o["kw_known"] = s["kw"], True
+        la, lo = round(s["lat"], 2), round(s["lon"], 2)
+        near = [o for a in (-0.01, 0, 0.01) for b in (-0.01, 0, 0.01) for o in cells.get((round(la + a, 2), round(lo + b, 2)), ()) if not o.get("ac")]
+        same = other = None
+        for o in near:
+            d = dist((o["lat"], o["lon"]), (s["lat"], s["lon"]))
+            if o["name"].lower() == s["name"].lower() and d < within:
+                same = o
                 break
-        else:
-            out.append(dict(s))
+            if o.get("src") == "open" and s.get("src") != "open" and d < 60:
+                other = o
+        if same:
+            if not same.get("avail_id"):
+                same["avail_id"] = s.get("avail_id")
+            if same.get("detour_s") is None and s.get("detour_s") is not None:
+                same["detour_s"] = s["detour_s"]
+            same["hours"] = same.get("hours") or s.get("hours") or ""
+            if same.get("src") != "open":
+                same["count"] = max(same["count"] or 0, s["count"] or 0)
+                if s["kw_known"] and (not same["kw_known"] or s["kw"] > same["kw"]):
+                    same["kw"], same["kw_known"] = s["kw"], True
+        elif not other:
+            o = dict(s)
+            o.setdefault("land", opendata.COUNTRIES.at(o["lat"], o["lon"]) or "DE")
+            out.append(o)
+            cells.setdefault((la, lo), []).append(o)
     return out
 
 
@@ -589,7 +709,7 @@ def parse_nominatim(data):
 
 
 def parse_meteo(data):
-    rows = [d["current"] for d in (data if isinstance(data, list) else [data])]
+    rows = [d["current"] if "current" in d else {k: v[0] for k, v in d["hourly"].items()} for d in (data if isinstance(data, list) else [data])]
     n = len(rows)
     x = sum(r["wind_speed_10m"] * math.sin(math.radians(r["wind_direction_10m"])) for r in rows) / n
     y = sum(r["wind_speed_10m"] * math.cos(math.radians(r["wind_direction_10m"])) for r in rows) / n

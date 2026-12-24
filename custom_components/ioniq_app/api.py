@@ -8,8 +8,9 @@ from aiohttp import web
 
 from homeassistant.components.http import KEY_HASS, HomeAssistantView
 
+from . import opendata, prices
 from .const import DOMAIN, VERSION
-from .planner import PlanError
+from .planner import WEIGHT, PlanError
 from .providers import ProviderError
 from .store import KEYS, Invalid
 
@@ -140,7 +141,7 @@ async def settings_get(hub, _request, _rest, _body):
         out[key] = "gesetzt" if out[key] else ""
     cars = [{"id": k, "name": c["name"] or "Auto", "source": c["source"]} for k, c in hub.car.cars.items()]
     phones = [{"id": p["id"], "name": p["name"], "tracker": bool(p["tracker"]), "auto": "car_battery" in p["auto"]} for p in hub.bridge.phones()]
-    return {"settings": out, "cars": cars, "phones": phones, "learned": hub.car.learned(), "events": hub.store.rows("SELECT * FROM events ORDER BY ts DESC LIMIT 40"), "fuel": hub.fuel.view()}
+    return {"settings": out, "catalog": prices.catalog(time.strftime("%Y-%m-%d")), "catalog_date": prices.AS_OF, "cars": cars, "phones": phones, "learned": hub.car.learned(), "events": hub.store.rows("SELECT * FROM events ORDER BY ts DESC LIMIT 40"), "fuel": hub.fuel.view()}
 
 
 async def settings_put(hub, request, rest, body):
@@ -163,21 +164,55 @@ async def search(hub, request, _rest, _body):
 async def plan(hub, _request, _rest, body):
     start, dest = place(body.get("from")), place(body.get("to"))
     soc = number(body.get("soc"), 1, 100, "Akkustand fehlt")
-    arrival = body.get("arrival_soc")
+    arrival, depart = body.get("arrival_soc"), body.get("depart")
     if arrival is not None:
         arrival = number(arrival, 3, 90, "Reserve fehlt")
-    result = await hub.planner.plan(start, dest, soc, arrival_soc=arrival, exclude=ids(body.get("exclude")), pin=ids(body.get("pin")))
-    now = int(time.time())
-    hub.store.run("INSERT OR REPLACE INTO plans VALUES(?,?,?)", (result["id"], now, json.dumps(result)))
-    hub.store.run("DELETE FROM plans WHERE ts < ?", (now - 2 * 86400,))
+    now = time.time()
+    if depart is not None:
+        depart = number(depart, now - 86400, now + 60 * 86400, "Abfahrt höchstens zwei Monate im Voraus")
+    result = await hub.planner.plan(start, dest, soc, arrival_soc=arrival, exclude=ids(body.get("exclude")), pin=ids(body.get("pin")), only=ids(body.get("only")),
+                                    strategy=body.get("strategy") if body.get("strategy") in WEIGHT else None, now=max(now, depart) if depart else None, variants=True)
+    keep = [result] + [v["plan"] | {k: result[k] for k in ("strategy", "only")} for v in result["variants"] if v["plan"]["id"] != result["id"]]
+    for one in keep:
+        slim = {k: v for k, v in one.items() if k not in ("variants", "way")}
+        hub.store.run("INSERT OR REPLACE INTO plans VALUES(?,?,?)", (one["id"], int(now), json.dumps(slim)))
+    hub.store.run("DELETE FROM plans WHERE ts < ? OR rowid NOT IN (SELECT rowid FROM plans ORDER BY ts DESC, rowid DESC LIMIT 16)", (int(now) - 2 * 86400,))
     recent = [r for r in hub.store.get("recent", []) if r["name"] != dest["name"]]
     if not any(p["name"] == dest["name"] for p in hub.store.settings["places"]) and dest["name"] != "Zuhause":
         hub.store.put("recent", ([dest] + recent)[:6])
-    return public(result)
+    # Der erste Vorschlag ist der Plan selbst, er steht nicht noch einmal in der Liste
+    return public(result) | {"variants": [{"tags": v["tags"], "plan": public(v["plan"]) if v["plan"]["id"] != result["id"] else None} for v in result["variants"]], "credit": opendata.CREDIT}
+
+
+async def here(hub, request, _rest, _body):
+    at = await hub.chargers.locate() if request.query.get("fresh") == "1" else hub.chargers.here()
+    if at is None:
+        raise Bad("Kein Standort bekannt. In der Home-Assistant-App den Standort freigeben oder einen Start wählen")
+    return at
+
+
+def query(request, key, low, high, default=None):
+    """Zahl aus der Adresse."""
+    try:
+        value = float(request.query[key])
+    except (KeyError, ValueError):
+        return default
+    return value if low <= value <= high else default
+
+
+async def chargers(hub, request, _rest, _body):
+    lat, lon = query(request, "lat", -90, 90), query(request, "lon", -180, 180)
+    at = {"lat": lat, "lon": lon, "src": "given"} if lat is not None and lon is not None else hub.chargers.here()
+    if at is None:
+        raise Bad("Kein Standort bekannt")
+    live = request.query.get("live") == "1"
+    rows, complete = await hub.chargers.around(at["lat"], at["lon"], query(request, "r", 1, 50, 15), query(request, "soc", 1, 100), query(request, "to", 20, 100, 80),
+                                               fresh=180 if live else 7 * 86400, budget=20 if live else 6)
+    return {"at": at, "sites": rows, "live": live, "complete": complete, "ts": int(time.time()), "credit": opendata.CREDIT}
 
 
 async def recent(hub, _request, _rest, _body):
-    return {"places": hub.store.settings["places"], "recent": hub.store.get("recent", []), "home": hub.car.zone_home()}
+    return {"places": hub.store.settings["places"], "recent": hub.store.get("recent", []), "home": hub.car.zone_home(), "me": hub.chargers.here()}
 
 
 async def trip_get(hub, _request, _rest, _body):
@@ -224,5 +259,5 @@ async def test(hub, _request, rest, _body):
 ROUTES = {
     ("GET", "state"): state, ("GET", "history"): history, ("GET", "charges"): charges, ("PATCH", "charges"): charges, ("GET", "settings"): settings_get,
     ("PUT", "settings"): settings_put, ("GET", "search"): search, ("GET", "places"): recent, ("POST", "plan"): plan, ("GET", "trip"): trip_get,
-    ("POST", "trip"): trip_post, ("POST", "test"): test,
+    ("POST", "trip"): trip_post, ("POST", "test"): test, ("GET", "here"): here, ("GET", "chargers"): chargers,
 }

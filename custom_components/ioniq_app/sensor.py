@@ -6,6 +6,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, Sen
 
 from .entity import IoniqEntity
 from .fuel import KINDS
+from .opendata import CREDIT
 
 M, T = SensorStateClass.MEASUREMENT, SensorStateClass.TOTAL
 
@@ -55,7 +56,7 @@ SENSORS = (
 async def async_setup_entry(hass, entry, async_add_entities):
     hub = entry.runtime_data
     async_add_entities([*(IoniqSensor(hub, entry.entry_id, *row) for row in SENSORS), *(PriceSensor(hub, entry.entry_id, k, n) for k, n in KINDS.items()),
-                        StationSensor(hub, entry.entry_id)])
+                        StationSensor(hub, entry.entry_id), ChargerPriceSensor(hub, entry.entry_id), ChargerSensor(hub, entry.entry_id)])
 
 
 class IoniqSensor(IoniqEntity, SensorEntity):
@@ -99,3 +100,32 @@ class StationSensor(IoniqSensor):
     def extra_state_attributes(self):
         f = self.hub.fuel
         return {"stations": [{k: v for k, v in s.items() if k != "id"} for s in f.stations], "updated": dt.datetime.fromtimestamp(f.ts, dt.UTC).isoformat() if f.ts else None, "near": f.near, "error": f.error}
+
+
+class ChargerPriceSensor(IoniqSensor):
+    """Günstigster offener Schnelllader im Umkreis."""
+
+    _unrecorded_attributes = frozenset({"address", "km", "lat", "lon", "kw", "points", "opening"})
+
+    def __init__(self, hub, entry_id):
+        super().__init__(hub, entry_id, "charger_price", "Laden am günstigsten", lambda h: (h.chargers.cheapest() or {}).get("ct"), "ct/kWh", None, M, "mdi:ev-station", 0)
+
+    @property
+    def extra_state_attributes(self):
+        s = self.hub.chargers.cheapest()
+        return {"station": s["name"], "address": s["addr"], "with": s["how"], "km": s["km"], "kw": s["kw"], "points": s["count"], "opening": s["open"][1], "lat": s["lat"], "lon": s["lon"]} if s else None
+
+
+class ChargerSensor(IoniqSensor):
+    """Schnelllader im Umkreis, für Karte und Liste. Die Liste landet nicht in der Datenbank."""
+
+    _unrecorded_attributes = frozenset({"stations", "updated", "near", "credit"})
+
+    def __init__(self, hub, entry_id):
+        super().__init__(hub, entry_id, "charger_count", "Schnelllader offen", lambda h: sum(r["open"][0] == 2 for r in h.chargers.rows) if h.chargers.rows else None, None, None, M, "mdi:ev-station", 0)
+
+    @property
+    def extra_state_attributes(self):
+        c = self.hub.chargers
+        keep = ("name", "addr", "lat", "lon", "kw", "count", "ct", "how", "sure", "km", "min", "eur")
+        return {"stations": [{k: r[k] for k in keep} | {"open": r["open"][0] == 2} for r in c.rows[:60]], "updated": dt.datetime.fromtimestamp(c.ts, dt.UTC).isoformat() if c.ts else None, "near": c.at, "credit": CREDIT}
