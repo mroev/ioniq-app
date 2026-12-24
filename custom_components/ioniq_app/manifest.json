@@ -1,0 +1,15 @@
+{
+  "domain": "ioniq_app",
+  "name": "Ioniq App",
+  "after_dependencies": ["mobile_app", "kia_uvo", "pleos_vehicle_data"],
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "zone"],
+  "documentation": "https://github.com/mroev/ioniq-app",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/mroev/ioniq-app/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

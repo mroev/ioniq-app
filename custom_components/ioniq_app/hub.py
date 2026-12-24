@@ -1,0 +1,103 @@
+"""Hält alles zusammen und läuft im Takt."""
+
+import asyncio
+import logging
+import time
+from datetime import timedelta
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+
+from .bridge import Bridge
+from .car import CarService
+from .const import SIGNAL
+from .planner import Planner
+from .providers import Http, Providers
+from .store import Store
+from .trip import Trip
+
+LOG = logging.getLogger(__name__)
+type IoniqEntry = ConfigEntry[Hub]
+
+
+class Hub:
+    def __init__(self, hass: HomeAssistant, store: Store) -> None:
+        self.hass, self.store = hass, store
+        self.bridge = Bridge(hass)
+        self.providers = Providers(Http(async_get_clientsession(hass)), store)
+        self.car = CarService(store, self.bridge, self.providers)
+        self.planner = Planner(store, self.providers, self.car.factor)
+        self.trip = Trip(store, self.planner, self.providers, self.car, self.bridge)
+        self._busy = asyncio.Lock()
+        self._watch = None
+        self._watched = ()
+
+    @callback
+    def start(self, entry):
+        entry.async_on_unload(async_track_time_interval(self.hass, self._tick, timedelta(seconds=30)))
+        entry.async_on_unload(self._unwatch)
+
+    async def _tick(self, _now=None):
+        if self._busy.locked():
+            return
+        async with self._busy:
+            try:
+                self._rewatch()
+                before, now = self.car.refresh()
+                await self._events(before, now)
+                await self.trip.tick()
+            except Exception:  # noqa: BLE001 - ein Fehler darf den Takt nicht anhalten
+                LOG.exception("Aktualisierung fehlgeschlagen")
+        async_dispatcher_send(self.hass, SIGNAL)
+
+    @callback
+    def _rewatch(self):
+        """Bei neuen Werten vom Auto sofort reagieren statt erst im nächsten Takt."""
+        ids = {i for c in self.car.cars.values() for k, i in c["ids"].items() if k in ("soc", "charging", "plugged")}
+        ids |= {i for p in self.bridge.phones() for k, i in p["auto"].items() if k in ("car_battery", "car_range_remaining", "car_charging_status")}
+        ids = tuple(sorted(ids))
+        if ids == self._watched:
+            return
+        self._unwatch()
+        self._watched = ids
+        if ids:
+            self._watch = async_track_state_change_event(self.hass, ids, self._changed)
+
+    @callback
+    def _changed(self, _event):
+        self.hass.async_create_task(self._tick(), "ioniq_app")
+
+    @callback
+    def _unwatch(self):
+        if self._watch:
+            self._watch()
+            self._watch = None
+
+    async def refresh(self):
+        await self._tick()
+
+    async def _events(self, before, now):
+        """Mitteilungen außerhalb einer Fahrt."""
+        if not now or now["soc"] is None:
+            return
+        n = self.store.settings["notify"]
+        sent = self.store.get("alerts", {})
+        old = dict(sent)
+        if n["charged"] and before and before.get("charging") and now["charging"] is False and not self.trip.active:
+            limit = now["limit_ac"] or 0
+            if now["plugged"] is not False or now["soc"] >= limit - 1:
+                rest = self.car.consumption()["range_mixed"]
+                await self.trip.push("Ioniq geladen", f"{now['soc']:.0f} %, reicht für rund {rest} km.", tag="charged", channel="Ioniq Laden")
+        low = n["low_soc"]
+        if low and now["soc"] <= low and not now["charging"] and not now["plugged"]:
+            if not sent.get("low") and not self.trip.active:
+                sent["low"] = int(time.time())
+                rest = self.car.consumption()["range_mixed"]
+                await self.trip.push("Akku fast leer", f"Noch {now['soc']:.0f} %, rund {rest} km.", tag="low", channel="Ioniq Laden")
+        elif now["soc"] > low + 5 or now["charging"]:
+            sent.pop("low", None)
+        if sent != old:
+            self.store.put("alerts", sent)

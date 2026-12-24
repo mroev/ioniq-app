@@ -1,0 +1,6 @@
+{
+  "config": {
+    "step": {"user": {"title": "Ioniq App", "description": "Legt die Ioniq App in der Seitenleiste an: Status, Ladeprotokoll, Leasing-Kilometer und Ladeplaner mit Neuplanung während der Fahrt."}},
+    "abort": {"single_instance_allowed": "Ist schon eingerichtet."}
+  }
+}
