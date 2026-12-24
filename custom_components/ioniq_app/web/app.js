@@ -290,7 +290,7 @@ setInterval(tick, 30000); document.addEventListener("visibilitychange", tick);
   if (!embedded && "serviceWorker" in navigator) navigator.serviceWorker.register("/ioniq/sw.js", { scope: "/ioniq/" }).catch(() => {});
   const q = new URLSearchParams(location.search);
   if (q.get("code")) { const ok = q.get("state") === sessionStorage.getItem("ioniq_state"); history.replaceState(null, "", "/ioniq/"); try { if (ok) await grant({ grant_type: "authorization_code", code: q.get("code") }); } catch { /* unten folgt die Anmeldung */ } }
-  const tab = location.hash.slice(1); S.tab = TABS.some((t) => t[0] === tab) ? tab : "auto"; put(loading());
-  await run(async () => { await load(); show(S.state.trip.active && !location.hash ? "route" : S.tab); });
+  const at = location.hash || host()?.location.hash || "", [tab, leaf] = at.slice(1).split("/"); S.tab = TABS.some((t) => t[0] === tab) ? tab : "auto"; put(loading()); // etwa /ioniq-app#mehr/fuel
+  await run(async () => { await load(); show(S.state.trip.active && !at ? "route" : S.tab); if (S.tab === "mehr" && /^(fuel|tomtom|notify)$/.test(leaf)) ACT.set(leaf); });
   if (!S.state && !document.body.dataset.out) { put(`<div class="load" style="min-height:60dvh">Keine Verbindung<button class="btn" style="max-width:14rem">Nochmal versuchen</button></div>`); $("#view button").onclick = () => location.reload(); }
 })();
