@@ -60,7 +60,7 @@ Als Preis zählt der günstigste Weg ohne Grundgebühr: ein eigener Preis aus de
 
 Supermärkte ohne Angabe gelten Montag bis Samstag von 7 bis 21 Uhr als offen. Danach sind sie als „evtl. aus“ markiert, und der Planer weicht aus.
 
-Bevorzugte Betreiber bekommen einen kleinen Vorsprung. Liegt keiner davon am Weg oder reicht ein Filter nicht, plant die App mit allen und sagt es dazu.
+Bevorzugte Betreiber bekommen einen kleinen Vorsprung. Liegt keiner davon am Weg oder reicht ein Filter nicht, plant die App mit allen und sagt es dazu. Wer nur bestimmte Betreiber will, bekommt sie auch mit bis zu 12 km Umweg. Rastanlagen der Gegenrichtung und Säulen, die eine Störung melden, fallen weg.
 
 ### Standort
 

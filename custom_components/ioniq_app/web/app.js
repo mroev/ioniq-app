@@ -330,7 +330,7 @@ function nearList() {
 }
 function nearPaint(anew) {
   const body = $("#lbody"), n = S.near; if (!body) return; const { base, hit } = nearList(), car = S.state?.car, top = hit[0];
-  const low = top && S.f.sort === "score" ? hit.filter((x) => x.sure && top.eur - x.eur > 0.5).sort((a, b) => a.eur - b.eur || a.km - b.km)[0] : null;
+  const low = top && S.f.sort === "score" ? hit.filter((x) => x.sure && !down(x) && top.eur - x.eur > 0.5).sort((a, b) => a.eur - b.eur || a.km - b.km)[0] : null;
   if (anew || !$("#map")) { body.innerHTML = `<button class="sub loc" data-do="relocate">${ic.reload}<span id="spot"></span></button><div id="map" class="near"></div><div id="best"></div><div id="ctl"></div><div id="hits"></div>`; drawMap({ me: n.at, pins: hit.slice(0, 40), credit: n.credit, pick: (x) => siteSheet(x.id) }); }
   else setPins(hit.slice(0, 40));
   $("#spot").textContent = spotText(n.at.src ? n.at : S.at) || "Standort aktualisieren";
@@ -439,7 +439,14 @@ async function load() {
   try { S.state = await api("state"); S.offline = false; store.set("ioniq_last", S.state); }
   catch (e) { const old = S.state || store.get("ioniq_last"); if (e instanceof Login || !old) throw e; const m = Math.round((Date.now() / 1000 - old.now) / 60); S.state = { ...old, now: old.now, trip: old.trip }; S.offline = m; }
 }
-async function tick() { if (document.hidden || document.body.dataset.out) return; try { await load(); if (here() && $("#sheet").hidden && S.near && Date.now() - S.nearTs > 90000) { await nearLoad(true); if (here() && $("#sheet").hidden) nearPaint(); } if ($("#sheet").hidden && (S.tab === "auto" || (S.tab === "route" && S.state.trip.active))) { const y = scrollY; if (S.tab === "route") { if (!$(".live")) render(); else { const t = document.createElement("div"); t.innerHTML = tripCard(S.state.trip); $(".live").replaceWith(t.firstElementChild); } } else render(); scrollTo(0, y); } } catch (e) { if (e instanceof Login) welcome(); } }
+/* Läuft auf dem Server schon eine neue Fassung, lädt sich die offene Seite einmal neu. Die App von Home Assistant hält sie sonst tagelang im Speicher */
+const BUILD = new URL(import.meta.url).searchParams.get("v");
+function outdated() {
+  const v = S.state?.version;
+  try { if (S.offline || !BUILD || !v || v === BUILD || sessionStorage.getItem("ioniq_build") === v) return false; sessionStorage.setItem("ioniq_build", v); } catch { return false; }
+  history.replaceState(null, "", "#" + S.tab); location.reload(); return true;
+}
+async function tick() { if (document.hidden || document.body.dataset.out) return; try { await load(); if ($("#sheet").hidden && !$("#result .load") && outdated()) return; if (here() && $("#sheet").hidden && S.near && Date.now() - S.nearTs > 90000) { await nearLoad(true); if (here() && $("#sheet").hidden) nearPaint(); } if ($("#sheet").hidden && (S.tab === "auto" || (S.tab === "route" && S.state.trip.active))) { const y = scrollY; if (S.tab === "route") { if (!$(".live")) render(); else { const t = document.createElement("div"); t.innerHTML = tripCard(S.state.trip); $(".live").replaceWith(t.firstElementChild); } } else render(); scrollTo(0, y); } } catch (e) { if (e instanceof Login) welcome(); } }
 setInterval(tick, 30000); document.addEventListener("visibilitychange", tick);
 (async () => {
   if (!embedded && "serviceWorker" in navigator) navigator.serviceWorker.register("/ioniq/sw.js", { scope: "/ioniq/" }).catch(() => {});
