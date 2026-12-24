@@ -33,6 +33,7 @@ WORKERS = {"DE": 3, "NL": 2}       # die deutsche Datenbank lehnt mehr als drei 
 PAUSE = {"DE": 0.0, "NL": 0.15}
 PATIENCE_S = 4.0
 FULL = {"DE": 500, "NL": 1000}     # so viele Treffer liefert eine Antwort höchstens
+FAR_S = 3 * 3600                   # so alt darf die Belegung an Säulen sein, die erst in Stunden dran sind
 KEEP_S = 30 * 86400                # so alte Kacheln helfen noch, wenn der Dienst schweigt
 TARIFFS_S = {"DE": 12 * 3600, "NL": 3 * 86400}
 DC_FROM = 40                       # kW, darunter lohnt sich Gleichstrom nicht
@@ -66,10 +67,10 @@ def around(lat, lon, metres):
     return {(i, j) for i in range(a, c + 1) for j in range(b, d + 1)}
 
 
-def corridor(points, cum, metres):
-    """Kacheln entlang einer Strecke, in Fahrtrichtung geordnet."""
+def corridor(points, cum, metres, until=float("inf")):
+    """Kacheln entlang einer Strecke, in Fahrtrichtung geordnet. until: nur die ersten Meter."""
     out = OrderedDict()
-    for k in range(int(cum[-1] // 1500) + 2):
+    for k in range(int(min(until, cum[-1]) // 1500) + 2):
         p = at(points, cum, k * 1500.0)
         for t in sorted(around(p[0], p[1], metres)):
             out.setdefault(t)
@@ -330,18 +331,19 @@ class OpenData:
         self.db.execute("INSERT INTO tiles VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET ts=excluded.ts, data=excluded.data", (key, now, json.dumps(found, ensure_ascii=False)))
         self.trouble.pop(land, None)
 
-    async def tiles(self, wanted, fresh=1200, budget=12.0):
+    async def tiles(self, wanted, fresh=1200, budget=12.0, soon=None):
         """Säulen in den Kacheln. Rückgabe: (Säulen, Anteil der Kacheln mit Daten).
 
         Was älter als fresh Sekunden ist, wird neu geholt. Auf fehlende Kacheln wartet der Aufruf höchstens budget Sekunden,
-        auf aufgefrischte nur kurz. Der Rest lädt im Hintergrund weiter."""
+        auf aufgefrischte nur kurz. Der Rest lädt im Hintergrund weiter. soon: Kacheln, deren Belegung bald zählt, die
+        übrigen dürfen älter sein."""
         now, missing, stale, keys = self.clock(), [], [], []
-        for i, j in wanted:
+        for i, j in wanted if soon is None else sorted(wanted, key=lambda t: t not in soon):
             for land in lands(i, j):
                 key = f"{land}:{i}:{j}"
                 keys.append(key)
                 got = self._stored(key)
-                if got and now - got[0] <= fresh:
+                if got and now - got[0] <= (fresh if soon is None or (i, j) in soon else max(fresh, FAR_S)):
                     continue
                 if key not in self.running:
                     task = asyncio.create_task(self._load(land, i, j))
@@ -369,12 +371,13 @@ class OpenData:
 
     async def along(self, points, cum, metres, fresh=1200, budget=12.0):
         """Säulen in einem Streifen um die Strecke samt Preislisten."""
-        return await self.area(corridor(points, cum, metres), fresh, budget)
+        soon = set(corridor(points, cum, metres, 150_000))
+        return await self.area(corridor(points, cum, metres), fresh, budget, soon)
 
-    async def area(self, wanted, fresh=1200, budget=12.0):
+    async def area(self, wanted, fresh=1200, budget=12.0, soon=None):
         """Säulen in den Kacheln samt Preislisten."""
         lists = {land: self._keep(self.tariffs(land)) for land in sorted({x for t in wanted for x in lands(*t)})}
-        found, share = await self.tiles(wanted, fresh, budget)
+        found, share = await self.tiles(wanted, fresh, budget, soon)
         first = [task for land, task in lists.items() if not self.meta(f"tariffs_{land}")]
         if first and found:  # ohne eine einzige Preisliste lohnt sich kurzes Warten, die niederländische ist groß
             await asyncio.wait(first, timeout=12)

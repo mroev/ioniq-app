@@ -180,19 +180,23 @@ function setPlace(p) { S[S.which === "from" ? "from" : "to"] = { lat: p.lat, lon
 const inApp = [window, window.parent].some((w) => { try { return !!(w.externalApp || w.externalAppV2 || w.webkit?.messageHandlers?.getExternalAuth); } catch { return false; } });
 const browserSpot = () => new Promise((ok, no) => { const t = setTimeout(() => no(new Error("zu langsam")), 4000), end = (f) => (x) => { clearTimeout(t); f(x); }; navigator.geolocation.getCurrentPosition(end((p) => ok({ lat: p.coords.latitude, lon: p.coords.longitude, src: "browser", age_min: 0 })), end(no), { enableHighAccuracy: true, timeout: 3800, maximumAge: 60000 }); });
 async function locate() {
-  let at = null;
-  if (!inApp && navigator.geolocation) try { at = await browserSpot(); } catch { /* weiter mit Home Assistant */ }
+  let at = S.at && Date.now() - S.at.ts < 30000 ? S.at : null;
+  if (at) return { lat: at.lat, lon: at.lon, name: "Mein Standort" };
+  if (!inApp && !S.deaf && navigator.geolocation) try { at = await browserSpot(); } catch { S.deaf = true; /* ab jetzt gleich über Home Assistant */ }
   at ??= await api("here?fresh=1");
   S.at = { ...at, ts: Date.now() }; return { lat: at.lat, lon: at.lon, name: "Mein Standort" };
 }
 async function plan() {
-  $("#result").innerHTML = loading('<span id="step">Säulen, Preise und Wetter werden geholt</span>'); setTimeout(() => { const e = $("#step"); if (e) e.innerHTML = "Die Strecke ist neu, die App lädt gerade<br>alle Säulen am Weg. Beim nächsten Mal geht es schneller"; }, 6000);
+  const token = Math.random().toString(36).slice(2), say = (t) => { const e = $("#step"); if (t && e) e.textContent = t; }; let busy = true;
+  $("#result").innerHTML = loading(`<span id="step">${S.from.me ? "Dein Standort wird geholt" : "Strecke und Verkehr werden geholt"}</span>`);
+  (async () => { while (busy) { await new Promise((r) => setTimeout(r, 600)); if (busy) try { say((await api("progress?t=" + token)).text); } catch { return; } } })();
   try {
     const from = S.from.me ? await locate() : S.from;
-    S.plan = await api("plan", "POST", { from, to: S.to, soc: S.soc, arrival_soc: S.arrival, exclude: S.exclude, pin: S.pin, only: S.only, ...(S.depart ? { depart: new Date(S.depart).getTime() / 1000 } : {}) });
+    S.plan = await api("plan", "POST", { token, from, to: S.to, soc: S.soc, arrival_soc: S.arrival, exclude: S.exclude, pin: S.pin, only: S.only, ...(S.depart ? { depart: new Date(S.depart).getTime() / 1000 } : {}) });
     S.shown = S.plan; S.way.all = false;
     if (S.tab === "route") { vRoute(); $("#result").scrollIntoView({ behavior: calm(), block: "start" }); }
   } catch (e) { if (e instanceof Login) return welcome(); if ($("#result")) $("#result").innerHTML = `<div class="warnbox"><b>Kein Plan möglich</b>${esc(e.message)}.</div>${/in der Nähe laden/.test(e.message) ? `<button class="btn" style="margin-top:.6rem" data-tab="laden">${ic.bolt}Säulen in der Nähe</button>` : ""}`; }
+  finally { busy = false; }
 }
 const TAGS = { rec: "Empfohlen", cheap: "Günstigste", fast: "Schnellste", liked: "Favoriten" }, ALSO = { cheap: "auch am günstigsten", fast: "auch am schnellsten", liked: "deine Favoriten" };
 const moment = (t) => (new Date(t * 1000).toDateString() === new Date().toDateString() ? clock(t) : new Date(t * 1000).toLocaleDateString("de-DE", { weekday: "short" }) + " " + clock(t));

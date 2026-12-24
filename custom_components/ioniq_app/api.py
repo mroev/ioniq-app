@@ -161,7 +161,22 @@ async def search(hub, request, _rest, _body):
     return {"places": await hub.providers.search(request.query.get("q", ""), (lat, lon) if lat else None)}
 
 
+STEPS = {}  # was eine laufende Planung gerade tut, je Aufruf
+
+
+async def progress(_hub, request, _rest, _body):
+    return {"text": STEPS.get(request.query.get("t", ""), "")}
+
+
 async def plan(hub, _request, _rest, body):
+    token = str(body.get("token") or "")[:40]
+    try:
+        return await planned(hub, body, lambda text: STEPS.update({token: text}) if token else None)
+    finally:
+        STEPS.pop(token, None)
+
+
+async def planned(hub, body, step):
     start, dest = place(body.get("from")), place(body.get("to"))
     soc = number(body.get("soc"), 1, 100, "Akkustand fehlt")
     arrival, depart = body.get("arrival_soc"), body.get("depart")
@@ -171,7 +186,7 @@ async def plan(hub, _request, _rest, body):
     if depart is not None:
         depart = number(depart, now - 86400, now + 60 * 86400, "Abfahrt höchstens zwei Monate im Voraus")
     result = await hub.planner.plan(start, dest, soc, arrival_soc=arrival, exclude=ids(body.get("exclude")), pin=ids(body.get("pin")), only=ids(body.get("only")),
-                                    strategy=body.get("strategy") if body.get("strategy") in WEIGHT else None, now=max(now, depart) if depart else None, variants=True)
+                                    strategy=body.get("strategy") if body.get("strategy") in WEIGHT else None, now=max(now, depart) if depart else None, variants=True, step=step)
     keep = [result] + [v["plan"] | {k: result[k] for k in ("strategy", "only")} for v in result["variants"] if v["plan"]["id"] != result["id"]]
     for one in keep:
         slim = {k: v for k, v in one.items() if k not in ("variants", "way")}
@@ -258,6 +273,6 @@ async def test(hub, _request, rest, _body):
 
 ROUTES = {
     ("GET", "state"): state, ("GET", "history"): history, ("GET", "charges"): charges, ("PATCH", "charges"): charges, ("GET", "settings"): settings_get,
-    ("PUT", "settings"): settings_put, ("GET", "search"): search, ("GET", "places"): recent, ("POST", "plan"): plan, ("GET", "trip"): trip_get,
+    ("PUT", "settings"): settings_put, ("GET", "search"): search, ("GET", "places"): recent, ("POST", "plan"): plan, ("GET", "progress"): progress, ("GET", "trip"): trip_get,
     ("POST", "trip"): trip_post, ("POST", "test"): test, ("GET", "here"): here, ("GET", "chargers"): chargers,
 }
