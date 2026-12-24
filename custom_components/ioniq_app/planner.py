@@ -305,8 +305,8 @@ class Planner:
         # (Breite, Mindestleistung, nur diese Betreiber, auch Läden, die dann zu haben)
         slow = min(SLOW_KW, p["min_power_kw"])
         stages = [(CORRIDOR_M, p["min_power_kw"], (), False)]
-        if only:
-            stages.insert(0, (CORRIDOR_M, min(50, p["min_power_kw"]), tuple(only), True))
+        if only:  # wer nur bestimmte Betreiber will, nimmt dafür auch einen Umweg
+            stages[:0] = [(m, min(50, p["min_power_kw"]), tuple(only), True) for m in (CORRIDOR_M, WIDE_M)]
         if p["min_power_kw"] > 50:
             stages.append((CORRIDOR_M, slow, (), False))
         stages += [(WIDE_M, slow, (), False), (WIDE_M, slow, (), True)]
@@ -337,17 +337,18 @@ class Planner:
                 raise main
             if main:
                 break
-            if names:
-                hints.append(f"Nur mit {words(list(names))} reicht es nicht, deshalb sind alle Betreiber dabei")
-            elif floor_kw > 50:
-                hints.append(f"Ab {floor_kw:.0f} kW passt nichts, deshalb auch langsamere Säulen")
-            elif width == CORRIDOR_M:
-                hints.append("Direkt an der Strecke passt nichts, deshalb auch Säulen bis 12 km daneben")
-            elif not shut and any(n["why"] == "evtl. aus" for n in spots):
-                hints.append("Es reicht nur mit einer Säule am Supermarkt, der dann zu hat")
-            problem = problem or self._why(nodes, soc, veh, kwh, route)
+            if not names:
+                problem = problem or self._why(nodes, soc, veh, kwh, route)
         else:
             raise PlanError(problem)
+        if only and not names:
+            hints.append(f"Nur mit {words(list(only))} reicht es nicht, deshalb sind alle Betreiber dabei")
+        if not names and floor_kw < p["min_power_kw"]:
+            hints.append(f"Ab {p['min_power_kw']:.0f} kW passt nichts, deshalb auch langsamere Säulen")
+        if width == WIDE_M:
+            hints.append(f"Direkt an der Strecke passt nichts{f' von {words(list(names))}' if names else ''}, deshalb auch Säulen bis 12 km daneben")
+        if shut and not names and any(s["open"][0] == hours.MAYBE for s in main.stops):
+            hints.append("Es reicht nur mit einer Säule am Supermarkt, der dann zu hat")
         if p["prefer"] and not liked and not only:
             one = len(p["prefer"]) == 1
             gone = any(n["liked"] for n in spots)
@@ -420,7 +421,7 @@ class Planner:
     def _way(self, n, job, inside):
         """Kurzfassung für Liste und Karte."""
         o = n["offer"]
-        return {"id": n["id"], "name": n["name"], "addr": n.get("addr", ""), "lat": n["lat"], "lon": n["lon"], "kw": n["kw"], "count": n["count"], "ct": round(o["ct"], 1), "lo": o["lo"], "how": o["how"], "kind": o["kind"],
+        return {"id": n["id"], "name": n["name"], "addr": n.get("addr") or f"Bei Kilometer {n['s'] / 1000:.0f}", "lat": n["lat"], "lon": n["lon"], "kw": n["kw"], "count": n["count"], "ct": round(o["ct"], 1), "lo": o["lo"], "how": o["how"], "kind": o["kind"],
                 "sure": o["sure"], "fee": prices.fee_text(o), "spot": o["spot"], "avail": n["state"], "km": round(n["s"] / 1000), "detour": round(2 * n["t"]), "open": list(n["open"]), "why": n["why"], "land": n.get("land") or "DE", "plugs": n.get("plugs") or [[n["kw"], n["count"]]],
                 "liked": n["liked"], "plan": n["id"] in inside, "soc": round(job.soc - interp(job.route.cum, job.kwh, n["s"]) / job.veh.cap * 100), "eur": round(prices.cost(o, 0.61 * job.veh.cap / energy.DC_LOSS, n["mins"]), 2),
                 "min": round(n["mins"])}
@@ -627,7 +628,7 @@ class Planner:
                 euro = prices.cost(offer, paid, mins)
                 shown = hours.during(s["name"], s["times"], clock, mins, land)
                 out_stops.append({
-                    "id": s["id"], "name": s["name"], "title": s.get("title", ""), "addr": s.get("addr", ""), "lat": s["lat"], "lon": s["lon"],
+                    "id": s["id"], "name": s["name"], "title": s.get("title", ""), "addr": s.get("addr") or f"Bei Kilometer {route.cum[b] / 1000:.0f}", "lat": s["lat"], "lon": s["lon"],
                     "kw": s["kw"], "count": s["count"], "s": route.cum[b], "soc0": level, "soc1": target, "min": mins, "kwh": paid, "cost": euro,
                     "ct": offer["ct"], "lo": offer["lo"], "ct_label": offer["how"], "ct_kind": offer["kind"], "ct_exact": offer["sure"], "fee": prices.fee_text(offer), "spot": offer["spot"],
                     "hours": shown[1], "open": shown[0], "avail_id": s.get("avail_id"), "src": s.get("src"), "land": land, "ac": False, "st": s.get("st"), "avail": s["state"],

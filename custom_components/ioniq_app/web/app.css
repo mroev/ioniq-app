@@ -73,3 +73,4 @@ button.card,.press{transition:transform .12s ease-out,opacity .12s}button.card:a
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 @media(prefers-reduced-transparency:reduce){#tabs,#bar{background:var(--surface);backdrop-filter:none;-webkit-backdrop-filter:none}}
 @media(prefers-contrast:more){:root{--t3:var(--t2)}.card,.list,#tabs{box-shadow:inset 0 0 0 1px var(--t3)}}
+.lead{margin:1rem .25rem .45rem;font-size:.8125rem;font-weight:600;color:var(--t2)}
