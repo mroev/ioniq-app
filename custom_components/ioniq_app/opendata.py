@@ -29,8 +29,9 @@ CREDIT = "MobiData BW (dl-de/by-2-0), NDW (CC0)"
 CCS = "IEC_62196_T2_COMBO"
 TILE_LAT, TILE_LON = 0.1, 0.15
 LANDS = {"DE": (47.2, 55.1, 5.8, 15.1), "NL": (50.7, 53.6, 3.3, 7.25)}
-WORKERS = {"DE": 2, "NL": 2}       # die deutsche Datenbank lehnt mehr als etwa drei Anfragen zugleich ab
+WORKERS = {"DE": 3, "NL": 2}       # die deutsche Datenbank lehnt mehr als drei Anfragen zugleich ab
 PAUSE = {"DE": 0.0, "NL": 0.15}
+PATIENCE_S = 4.0
 FULL = {"DE": 500, "NL": 1000}     # so viele Treffer liefert eine Antwort höchstens
 KEEP_S = 30 * 86400                # so alte Kacheln helfen noch, wenn der Dienst schweigt
 TARIFFS_S = {"DE": 12 * 3600, "NL": 3 * 86400}
@@ -332,8 +333,9 @@ class OpenData:
     async def tiles(self, wanted, fresh=1200, budget=12.0):
         """Säulen in den Kacheln. Rückgabe: (Säulen, Anteil der Kacheln mit Daten).
 
-        Was älter als fresh Sekunden ist, wird neu geholt. Nach budget Sekunden zählt, was da ist, der Rest lädt im Hintergrund weiter."""
-        now, jobs, keys = self.clock(), [], []
+        Was älter als fresh Sekunden ist, wird neu geholt. Auf fehlende Kacheln wartet der Aufruf höchstens budget Sekunden,
+        auf aufgefrischte nur kurz. Der Rest lädt im Hintergrund weiter."""
+        now, missing, stale, keys = self.clock(), [], [], []
         for i, j in wanted:
             for land in lands(i, j):
                 key = f"{land}:{i}:{j}"
@@ -345,9 +347,12 @@ class OpenData:
                     task = asyncio.create_task(self._load(land, i, j))
                     task.add_done_callback(lambda t, k=key, l=land: self._done(k, l, t))
                     self.running[key] = task
-                jobs.append(self.running[key])
-        if jobs:
-            await asyncio.wait(jobs, timeout=budget)
+                (stale if got else missing).append(self.running[key])
+        begun = time.monotonic()
+        if missing:
+            await asyncio.wait(missing, timeout=budget)
+        if stale:
+            await asyncio.wait(stale, timeout=max(0.05, min(budget, PATIENCE_S) - (time.monotonic() - begun)))
         have = [self._stored(k) for k in keys]
         found = [s for got in have if got for s in got[1]]
         return found, (sum(1 for got in have if got) / len(keys) if keys else 0.0)

@@ -28,6 +28,8 @@ MAX_NODES = 72
 CORRIDOR_M = 4000
 WIDE_M = 12_000  # letzter Versuch, wenn direkt an der Strecke nichts passt
 SLOW_KW = 45
+BOTHER = 3.0    # Minuten, die ein weiterer Stopp gefühlt kostet, über die reine Zeit hinaus
+SHORTEST = 10   # Prozentpunkte, für weniger lohnt sich kein Halt
 PERCENT = list(range(101))
 QUIRKS = {"tesla": 4.0}  # Minuten extra: Die Kabel der älteren Säulen reichen nicht bis zum Anschluss vorne rechts, man parkt quer
 
@@ -157,8 +159,8 @@ def optimise(nodes, need, minutes, soc0, veh, opts):
         table = node["table"]
         best, origin = inf, None
         for soc in range(size):
-            # Abfahrt mit soc: billigste Ankunft mindestens 5 Punkte darunter.
-            a = soc - 5
+            # Abfahrt mit soc: billigste Ankunft mindestens zehn Punkte darunter.
+            a = soc - SHORTEST
             if a >= 0 and arrive[i][a] < inf and arrive[i][a] - table[a] < best:
                 best, origin = arrive[i][a] - table[a], a
             if origin is None or soc > opts["max_charge"]:
@@ -224,7 +226,11 @@ class Fit:
     full_kwh: list
     levels: list
     relaxed: bool
-    effort: float
+    minutes: float  # samt Ladezeit und Unbequemlichkeit
+    cost: float
+
+    def effort(self, key):
+        return self.minutes + WEIGHT[key] * self.cost
 
 
 def words(names):
@@ -275,21 +281,23 @@ class Planner:
         if direct >= arrival and not pin:
             return self._result(job, None, warnings, "", []) | more
 
-        stages = [(CORRIDOR_M, p["min_power_kw"], ())]
+        # (Breite, Mindestleistung, nur diese Betreiber, auch Läden, die dann zu haben)
+        slow = min(SLOW_KW, p["min_power_kw"])
+        stages = [(CORRIDOR_M, p["min_power_kw"], (), False)]
         if only:
-            stages.insert(0, (CORRIDOR_M, min(50, p["min_power_kw"]), tuple(only)))
+            stages.insert(0, (CORRIDOR_M, min(50, p["min_power_kw"]), tuple(only), True))
         if p["min_power_kw"] > 50:
-            stages.append((CORRIDOR_M, SLOW_KW, ()))
-        stages.append((WIDE_M, min(SLOW_KW, p["min_power_kw"]), ()))
+            stages.append((CORRIDOR_M, slow, (), False))
+        stages += [(WIDE_M, slow, (), False), (WIDE_M, slow, (), True)]
         pool, problem, hints, main = {}, None, more["hints"], None
-        for width, floor_kw, names in stages:
+        for width, floor_kw, names, shut in stages:
             if width not in pool:
                 try:
                     pool[width] = await self.providers.stations(route, corridor_m=width, min_kw=SLOW_KW)
                 except ProviderError as e:
                     raise PlanError(str(e)) from None
             found, source = pool[width]
-            spots = self._spots(job, found, width, floor_kw, names, exclude, pin)
+            spots = self._spots(job, found, width, floor_kw, names, exclude, pin, shut)
             nodes = thin([n for n in spots if not n["why"] or n["pinned"]], route.metres)
             main = await self._stops(nodes, job, strategy)
             if main:
@@ -300,6 +308,8 @@ class Planner:
                 hints.append(f"Ab {floor_kw:.0f} kW passt nichts, deshalb auch langsamere Säulen")
             elif width == CORRIDOR_M:
                 hints.append("Direkt an der Strecke passt nichts, deshalb auch Säulen bis 12 km daneben")
+            elif not shut and any(n["why"] == "evtl. aus" for n in spots):
+                hints.append("Es reicht nur mit einer Säule am Supermarkt, der dann zu hat")
             problem = problem or self._why(nodes, soc, veh, kwh, route)
         else:
             raise PlanError(problem)
@@ -318,6 +328,8 @@ class Planner:
             for key, got in zip(rest, await asyncio.gather(*jobs, return_exceptions=True)):
                 if isinstance(got, Fit):
                     fits[key] = got
+            # Erst die echte Strecke zeigt, was ein Vorschlag wirklich kostet. Passt ein anderer besser zur Vorliebe, gewinnt er
+            fits[strategy] = min((f for f in fits.values() if not f.relaxed or main.relaxed), key=lambda f: f.effort(strategy))
         results, seen = {}, {}
         for key, fit in fits.items():
             mark = tuple((s["id"], round(target)) for s, (_, target) in zip(fit.stops, fit.levels))
@@ -340,7 +352,7 @@ class Planner:
 
     # ---------- Säulen bewerten ----------
 
-    def _spots(self, job, found, width, floor_kw, only, exclude, pin):
+    def _spots(self, job, found, width, floor_kw, only, exclude, pin, shut=False):
         """Säulen auf der Strecke mit Preis, Öffnung und Punktzahl. why sagt, warum eine nicht in Frage kommt."""
         p, veh, out = job.p, job.veh, along(found, job.route, width * 1.5, pin)
         avoid = [x.lower() for x in p["avoid"] if x.strip()]
@@ -371,7 +383,7 @@ class Planner:
             n["score"] = {k: 2 * n["t"] + mins + w * euro + n["penalty"] for k, w in WEIGHT.items()}
             broken = n.get("down") and not n.get("free") and not n.get("busy") and fresh < 3 * 3600  # was nicht gestört ist, meldet nichts
             n["why"] = ("raus" if n["id"] in exclude else "ausgeschlossen" if any(x in low for x in avoid) else "gestört" if broken
-                        else "geschlossen" if n["open"][0] == hours.SHUT else "zu langsam" if n["kw"] < floor_kw else "Filter" if only and name.lower() not in only else "")
+                        else "geschlossen" if n["open"][0] == hours.SHUT else "evtl. aus" if n["open"][0] == hours.MAYBE and not shut else "zu langsam" if n["kw"] < floor_kw else "Filter" if only and name.lower() not in only else "")
         return out
 
     def _way(self, n, job, inside):
@@ -409,10 +421,15 @@ class Planner:
         for plan in plans:
             for s in plan["stops"]:
                 stops.setdefault(s["id"], []).append(s)
-        got = await asyncio.gather(*(self.providers.availability(rows[0]) for rows in stops.values()), return_exceptions=True)
+        async def ask(stop):
+            if stop["avail"] and time.time() - (stop["st"] or 0) < 300:  # gerade erst geholt
+                return stop["avail"]
+            return await asyncio.wait_for(self.providers.availability(stop), 5)
+
+        got = await asyncio.gather(*(ask(rows[0]) for rows in stops.values()), return_exceptions=True)
         broken = []
         for rows, state in zip(stops.values(), got):
-            state = state if isinstance(state, dict) else None
+            state = state if isinstance(state, dict) else rows[0]["avail"]
             for s in rows:
                 s["avail"] = state
             if state and state.get("down", 0) >= state["total"] > 0:
@@ -446,12 +463,14 @@ class Planner:
             if levels is None:
                 safety += 0.04
                 continue
-            effort = full.secs[-1] / 60
-            for s, (level, target) in zip(stops, levels):
+            minutes, cost = full.secs[-1] / 60, 0.0
+            for i, (s, (level, target)) in enumerate(zip(stops, levels)):
                 mins = max(1.0, interp(PERCENT, s["base"], target) - interp(PERCENT, s["base"], max(0, level)))
-                effort += mins + s["penalty"] - extra_t.get(s["id"], 0) + WEIGHT[key] * prices.cost(s["offer"], (target - level) / 100 * job.veh.cap / energy.DC_LOSS, mins)
-            if best is None or effort < best.effort:
-                best = Fit(picked, stops, full, full_kwh, levels, relaxed, effort)
+                minutes += mins + job.p["overhead_min"] + BOTHER + nodes[picked[i][0]]["penalty"]
+                cost += prices.cost(s["offer"], (target - level) / 100 * job.veh.cap / energy.DC_LOSS, mins)
+            fit = Fit(picked, stops, full, full_kwh, levels, relaxed, minutes, cost)
+            if best is None or fit.effort(key) < best.effort(key):
+                best = fit
             if over < 6000 or not stops:
                 break
             for s in stops:
@@ -478,7 +497,7 @@ class Planner:
         p, route, kwh, veh = job.p, job.route, job.kwh, job.veh
         need = [safety * interp(route.cum, kwh, n["s"]) / veh.cap * 100 for n in nodes] + [safety * kwh[-1] / veh.cap * 100]
         minutes = [interp(route.cum, route.secs, n["s"]) / 60 for n in nodes] + [route.secs[-1] / 60]
-        opts = {"min_stop": p["min_stop_soc"], "arrival": job.arrival, "max_charge": p["max_charge_soc"], "overhead": p["overhead_min"]}
+        opts = {"min_stop": p["min_stop_soc"], "arrival": job.arrival, "max_charge": p["max_charge_soc"], "overhead": p["overhead_min"] + BOTHER}
         picked = optimise(nodes, need, minutes, job.soc, veh, opts)
         if picked:
             return picked, False
@@ -552,7 +571,7 @@ class Planner:
                     "id": s["id"], "name": s["name"], "title": s.get("title", ""), "addr": s.get("addr", ""), "lat": s["lat"], "lon": s["lon"],
                     "kw": s["kw"], "count": s["count"], "s": route.cum[b], "soc0": level, "soc1": target, "min": mins, "kwh": paid, "cost": euro,
                     "ct": offer["ct"], "lo": offer["lo"], "ct_label": offer["how"], "ct_kind": offer["kind"], "ct_exact": offer["sure"], "fee": prices.fee_text(offer), "spot": offer["spot"],
-                    "hours": shown[1], "open": shown[0], "avail_id": s.get("avail_id"), "src": s.get("src"), "land": land, "ac": False,
+                    "hours": shown[1], "open": shown[0], "avail_id": s.get("avail_id"), "src": s.get("src"), "land": land, "ac": False, "st": s.get("st"), "avail": s["state"],
                     "note": "Kabel an älteren Säulen sind kurz, evtl. quer parken" if any(k in s["name"].lower() for k in QUIRKS) else "",
                     "eta": clock, "leave": clock + (mins + p["overhead_min"]) * 60,
                     "alts": self._alternatives(s, nodes, stops)})

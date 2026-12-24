@@ -186,7 +186,7 @@ async function locate() {
   S.at = { ...at, ts: Date.now() }; return { lat: at.lat, lon: at.lon, name: "Mein Standort" };
 }
 async function plan() {
-  $("#result").innerHTML = loading("Säulen, Preise und Wetter werden geholt");
+  $("#result").innerHTML = loading('<span id="step">Säulen, Preise und Wetter werden geholt</span>'); setTimeout(() => { const e = $("#step"); if (e) e.innerHTML = "Die Strecke ist neu, die App lädt gerade<br>alle Säulen am Weg. Beim nächsten Mal geht es schneller"; }, 6000);
   try {
     const from = S.from.me ? await locate() : S.from;
     S.plan = await api("plan", "POST", { from, to: S.to, soc: S.soc, arrival_soc: S.arrival, exclude: S.exclude, pin: S.pin, only: S.only, ...(S.depart ? { depart: new Date(S.depart).getTime() / 1000 } : {}) });
@@ -214,7 +214,7 @@ function oneHtml(p) {
 }
 /* Alle Säulen am Weg, auch die, die der Plan nicht nimmt. Betreiber antippen filtert die Liste, der Knopf plant nur mit ihnen. */
 function wayHtml() {
-  const f = S.way, ok = S.plan.way.filter((x) => !x.why || x.why === "Filter"), hit = (f.ops.length ? ok.filter((x) => f.ops.includes(x.name)) : ok).slice();
+  const f = S.way, ok = S.plan.way.filter((x) => !x.why || x.why === "Filter" || x.why === "evtl. aus"), hit = (f.ops.length ? ok.filter((x) => f.ops.includes(x.name)) : ok).slice();
   hit.sort(f.sort === "km" ? (a, b) => a.km - b.km : (a, b) => b.sure - a.sure || Math.round(a.ct) - Math.round(b.ct) || a.detour - b.detour);
   const show = f.all ? hit : hit.slice(0, 8), same = S.only.length === f.ops.length && f.ops.every((x) => S.only.includes(x));
   return `<div class="chips tight">${opChips(ok, "wop", f.ops)}</div>${same ? "" : `<button class="btn" style="margin:.7rem 0 0" data-do="only">${ic.route}${f.ops.length ? `Nur mit ${esc(f.ops.length > 2 ? f.ops.length + " Betreibern" : f.ops.join(" und "))} planen` : "Mit allen Betreibern planen"}</button>`}
