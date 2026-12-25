@@ -291,7 +291,7 @@ async def trip_post(hub, _request, rest, body):
     return trip.view()
 
 
-async def test(hub, _request, rest, _body):
+async def test(hub, _request, rest, body):
     if rest and rest[0] == "push":
         if not await hub.trip.rehearse():
             raise Bad("Kein Handy gewählt oder Home Assistant nimmt die Mitteilung nicht an")
