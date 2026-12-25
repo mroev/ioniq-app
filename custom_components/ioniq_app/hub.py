@@ -16,15 +16,18 @@ from .bridge import Bridge
 from .car import CarService
 from .chargers import Chargers
 from .const import SIGNAL
+from .desk import Desk
 from .fuel import Fuel
 from .guard import Guard
 from .journal import Journal
 from .opendata import OpenData
-from .planner import Planner
+from .planner import Planner, PlanError
 from .providers import Http, Providers
+from .pulse import Pulse
 from .release import Release
 from .store import Store
-from .trip import Trip
+from .trip import QUIT_ACTION, SOC_ACTION, SWAP_ACTION, Trip
+from .watch import Watch
 
 LOG = logging.getLogger(__name__)
 type IoniqEntry = ConfigEntry[Hub]
@@ -39,6 +42,9 @@ class Hub:
         self.car = CarService(store, self.bridge, self.providers)
         self.planner = Planner(store, self.providers, self.car.factor)
         self.trip = Trip(store, self.planner, self.providers, self.car, self.bridge)
+        self.pulse = Pulse(store, self.bridge, self.car, self.trip)
+        self.desk = Desk(store, self.planner, self.car, self.providers)
+        self.watch = Watch(store, self.open, self.car, busy=lambda: bool(self.desk.steps))
         self.fuel = Fuel(store, self.providers.http, self.car)
         self.chargers = Chargers(store, self.providers, self.car, self.planner, self.bridge)
         self.journal = Journal(store, self.car, self.bridge, self.providers)
@@ -59,10 +65,31 @@ class Hub:
     @callback
     def _answered(self, event):
         """Knopf in einer Mitteilung."""
-        if self.agenda.answer(event.data.get("action")):
+        action = event.data.get("action")
+        if action == SOC_ACTION:
+            self.hass.async_create_task(self._told(event.data.get("reply_text")), "ioniq_app Akkustand")
+        elif action == SWAP_ACTION:
+            self.hass.async_create_task(self._told(None, swap=True), "ioniq_app Route wechseln")
+        elif action == QUIT_ACTION and self.trip.active:
+            self.hass.async_create_task(self.trip.stop("Nicht begleitet"), "ioniq_app Fahrt beenden")
+        elif self.agenda.answer(action):
             self.side(self.agenda, "Termine")
 
+    async def _told(self, text, swap=False):
+        why = "Der Vorschlag gilt nicht mehr"
+        try:
+            done = await (self.trip.swap(notify=True) if swap else self.trip.answer(SOC_ACTION, text))
+        except PlanError as e:
+            LOG.info("Antwort aus der Mitteilung: %s", e)
+            done, why = False, str(e)
+        if done:
+            async_dispatcher_send(self.hass, SIGNAL)
+        elif swap and self.trip.active:
+            await self.trip.push("Nicht gewechselt", f"{why}. Deine Route bleibt, wie sie ist.", tag="offer")
+
     async def _tick(self, _now=None):
+        self.side(self.pulse, "Autodaten")
+        self.side(self.watch, "Belegung")
         self.side(self.fuel, "Tankpreise")
         self.side(self.chargers, "Ladesäulen")
         self.side(self.journal, "Fahrtenbuch")

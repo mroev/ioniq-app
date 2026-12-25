@@ -6,18 +6,20 @@ Fällt ein Dienst aus, geht es ohne ihn weiter.
 """
 
 import asyncio
+import datetime as dt
 import json
 import logging
 import math
 import re
 import time
-from collections import deque
-from dataclasses import dataclass, field
+from collections import OrderedDict, deque
+from dataclasses import dataclass, field, replace
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 import aiohttp
 
-from . import opendata
+from . import links, opendata
 from .const import VERSION
 from .geo import at, bearing, cumulative, decode, dist, interp, project, simplify
 
@@ -31,7 +33,10 @@ PHOTON = "https://photon.komoot.io/api/"
 PHOTON_BACK = "https://photon.komoot.io/reverse"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
 METEO = "https://api.open-meteo.com/v1/forecast"
+HEIGHTS = "https://api.open-meteo.com/v1/elevation"
 TOMTOM = "https://api.tomtom.com"
+FLOWING = 105   # km/h: So schnell läuft der Verkehr auf einer Autobahn ohne Limit, wenn dort Platz ist
+SECTIONS = ("motorway", "speedLimit", "importantRoadStretch", "ferry", "tollVignette", "country")
 
 
 class ProviderError(Exception):
@@ -48,10 +53,39 @@ class Route:
     source: str
     delay: int = 0       # Sekunden Stau
     highway: list = field(default_factory=list)
+    flow: list = field(default_factory=list)   # Tempo je Segment, das der Dienst mit Verkehr annimmt
+    limit: list = field(default_factory=list)  # erlaubtes Tempo je Segment. 0: kein Limit, None: unbekannt
+    via: str = ""        # die Straßen, die den Weg ausmachen, etwa „A31“
+    notes: tuple = ()    # Fähre, Vignette
+    roads: tuple = ()    # die einzelnen Straßen: (Nummer, von Meter, bis Meter)
+    cruise: float = 0.0
 
     @property
     def metres(self):
         return self.cum[-1]
+
+    def paced(self, cruise):
+        """Dieselbe Strecke mit einem anderen Reisetempo."""
+        if not self.flow or cruise == self.cruise:
+            return self
+        secs, kmh = [0.0], []
+        for i, flow in enumerate(self.flow):
+            mean, steady = pace(flow, self.highway[i], self.limit[i], cruise, self.source)
+            kmh.append(max(5.0, steady))
+            secs.append(secs[-1] + (self.cum[i + 1] - self.cum[i]) / (max(3.0, mean) / 3.6))
+        return replace(self, secs=secs, kmh=kmh, cruise=cruise)
+
+
+def pace(flow, highway, limit, cruise, source=""):
+    """Tempo auf einem Segment: (Durchschnitt für die Zeit, gefahrenes Tempo für den Verbrauch)."""
+    if not highway:
+        return min(flow, cruise), min(flow, cruise)
+    top = min(cruise, limit) if limit else cruise
+    if source == "OSRM":  # kennt keinen Verkehr
+        return top * 0.93, top * 0.97
+    if limit == 0 and flow >= FLOWING:  # freie Fahrt: Hier zählt der eigene Fuß, nicht der Durchschnitt der anderen
+        return top * 0.97, top
+    return min(flow, top * 0.97 if not limit or cruise < limit else flow), min(flow * 1.03, top)
 
 
 @dataclass
@@ -77,6 +111,14 @@ class Http:
             return json.loads(await self.raw(method, url, **kw))
         except ValueError:
             raise ProviderError(f"{url.split('/')[2]} liefert keine lesbare Antwort") from None
+
+    async def follow(self, url):
+        """Ziel einer Weiterleitung, ohne ihr zu folgen."""
+        try:
+            async with self.session.get(url, headers=self.headers, timeout=aiohttp.ClientTimeout(total=8), allow_redirects=False) as r:
+                return r.headers.get("Location")
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
+            raise ProviderError(f"{url.split('/')[2]} ist nicht erreichbar ({type(e).__name__})") from None
 
     async def raw(self, method, url, *, timeout=20, polite=0.0, limit=30_000_000, again=True, **kw):
         host = url.split("/")[2]
@@ -107,51 +149,93 @@ class Http:
             raise ProviderError(f"{host} ist nicht erreichbar ({type(e).__name__})") from None
 
 
+def read(parse, data, *rest):
+    """Fremde Antwort auswerten. Passt sie nicht zum erwarteten Aufbau, gilt der Dienst als ausgefallen."""
+    try:
+        return parse(data, *rest)
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, ZeroDivisionError) as e:
+        LOG.info("%s: %s %s", getattr(parse, "__name__", "Antwort"), type(e).__name__, e)
+        raise ProviderError("Der Dienst liefert keine lesbare Antwort") from None
+
+
 # ---------- Route ----------
 
-def _build(points, seg_s, kmh, highway, leg_ends, source, delay=0):
-    cum, secs = cumulative(points), [0.0]
-    for s in seg_s:
-        secs.append(secs[-1] + s)
-    return Route(points, cum, secs, kmh, leg_ends, source, delay, highway)
+def _build(points, flow, highway, limit, leg_ends, source, cruise, delay=0, roads=(), notes=()):
+    """Strecke aus Punkten und Tempo je Segment."""
+    raw = Route(points, cumulative(points), [], [], leg_ends, source, delay, highway, flow, limit, road_names([(n, b - a) for n, a, b in roads]), tuple(notes), tuple(roads))
+    return raw.paced(cruise)
+
+
+def road_names(parts):
+    """Die Straßen, die den Weg ausmachen, in Fahrtrichtung. parts: [(Nummer, Meter)]."""
+    metres, order = {}, []
+    for number, m in parts:
+        number = re.sub(r"\s+", "", str(number or "")).upper()
+        if not re.fullmatch(r"[A-Z]{1,2}\d{1,4}[A-Z]?", number) or number.startswith("E"):
+            continue
+        if number not in metres:
+            order.append(number)
+        metres[number] = metres.get(number, 0) + m
+    if not metres:
+        return ""
+    ways = {n: m for n, m in metres.items() if n[0] == "A"}
+    pool = ways if ways and sum(ways.values()) > 0.2 * sum(m for _, m in parts) else metres
+    most = max(pool.values())
+    top = sorted((n for n, m in pool.items() if m >= 0.25 * most), key=lambda n: -pool[n])[:2]
+    return ", ".join(n for n in order if n in top)
 
 
 def parse_osrm(data, cruise):
     """OSRM rechnet mit 80 % des Tempolimits. Auf der Autobahn zählt deshalb das eigene Reisetempo."""
+    return parse_osrm_all(data, cruise)[0]
+
+
+def parse_osrm_all(data, cruise):
     if data.get("code") != "Ok" or not data.get("routes"):
         raise ProviderError("Keine Route gefunden")
-    route = data["routes"][0]
+    return [_osrm_route(r, cruise) for r in data["routes"]]
+
+
+def _osrm_route(route, cruise):
     points = decode(route["geometry"], 6)
-    dists, secs, speeds, ends = [], [], [], []
+    dists, speeds, ends, refs, at_m = [], [], [], [], 0.0
     for leg in route["legs"]:
         a = leg["annotation"]
         dists += a["distance"]
-        secs += a["duration"]
         speeds += a["speed"]
         ends.append(len(dists))
+        for step in leg.get("steps") or []:
+            metres = step.get("distance") or 0
+            refs.append((str(step.get("ref") or "").split(";")[0], at_m, at_m + metres))
+            at_m += metres
     if len(dists) != len(points) - 1:
         raise ProviderError("Route ist unvollständig")
-    kmh, seg_s, highway = [], [], []
-    for d, s, v in zip(dists, secs, speeds):
-        limit = v * 3.6 / 0.8
-        if limit >= 108:
-            top = min(limit, cruise)
-            kmh.append(top * 0.97)
-            seg_s.append(d / (top * 0.93 / 3.6))
-            highway.append(True)
-        else:
-            kmh.append(max(5.0, v * 3.6))
-            seg_s.append(s)
-            highway.append(False)
-    return _build(points, seg_s, kmh, highway, ends, "OSRM")
+    flow, highway, limit = [], [], []
+    for v in speeds:
+        top = v * 3.6 / 0.8
+        fast = top >= 108
+        flow.append(v * 3.6)
+        highway.append(fast)
+        limit.append(0 if top >= 138 else round(top) if fast else None)
+    return _build(points, flow, highway, limit, ends, "OSRM", cruise, roads=refs)
 
 
 def parse_tomtom_route(data, cruise):
     """TomTom liefert je Punkt die Fahrzeit mit Verkehr."""
-    routes = data.get("routes")
-    if not routes:
+    return parse_tomtom_all(data, cruise)[0]
+
+
+def parse_tomtom_all(data, cruise):
+    if not data.get("routes"):
         raise ProviderError("TomTom hat keine Route gefunden")
-    route = routes[0]
+    return [_tomtom_route(r, cruise) for r in data["routes"]]
+
+
+def _text(x):
+    return x.get("text") or "" if isinstance(x, dict) else str(x or "")
+
+
+def _tomtom_route(route, cruise):
     points, ends = [], []
     for leg in route["legs"]:
         part = [(p["latitude"], p["longitude"]) for p in leg["points"]]
@@ -161,29 +245,48 @@ def parse_tomtom_route(data, cruise):
         ends.append(len(points) - 1)
     if len(points) < 2:
         raise ProviderError("TomTom-Route ist leer")
-    cum = cumulative(points)
+    cum, n = cumulative(points), len(points) - 1
     total_s = route["summary"]["travelTimeInSeconds"]
     prog = [p for p in route.get("progress") or [] if "travelTimeInSeconds" in p]
     if len(prog) >= 2:
         xs, ys, last = [], [], -1.0
         for p in prog:
-            i = min(int(p["pointIndex"]), len(points) - 1)
+            i = min(int(p["pointIndex"]), n)
             if cum[i] > last:
                 xs.append(cum[i]); ys.append(float(p["travelTimeInSeconds"])); last = cum[i]
     else:
         xs, ys = [0.0, cum[-1]], [0.0, float(total_s)]
-    kmh, seg_s, highway = [], [], []
-    for i in range(len(points) - 1):
-        d = cum[i + 1] - cum[i]
+    flow = []
+    for i in range(n):
         s = max(0.0, interp(xs, ys, cum[i + 1]) - interp(xs, ys, cum[i]))
-        v = d / s * 3.6 if s > 0 else 50.0
-        fast = v > 92
-        v_drive = min(v * 1.03, cruise) if fast else v
-        kmh.append(max(5.0, v_drive))
-        # Fährt der Nutzer langsamer als TomTom annimmt, dauert es länger.
-        seg_s.append(d / (min(v, cruise * 0.97) / 3.6) if fast else s)
-        highway.append(fast)
-    return _build(points, seg_s, kmh, highway, ends, "TomTom", int(route["summary"].get("trafficDelayInSeconds") or 0))
+        flow.append((cum[i + 1] - cum[i]) / s * 3.6 if s > 0 else 50.0)
+
+    parts = {}
+    for x in route.get("sections") or []:
+        parts.setdefault(str(x.get("sectionType", "")).upper(), []).append((max(0, int(x.get("startPointIndex") or 0)), min(n, int(x.get("endPointIndex") or 0)), x))
+
+    def spread(kind, value, base):
+        out = [base] * n
+        for lo, hi, x in parts.get(kind, ()):
+            out[lo:hi] = [value(x)] * (hi - lo)
+        return out
+
+    highway = spread("MOTORWAY", lambda x: True, False) if "MOTORWAY" in parts else [v > 92 for v in flow]
+    limit = [None] * n
+    if "SPEED_LIMIT" in parts:
+        german = spread("COUNTRY", lambda x: x.get("countryCodeISO3") == "DEU", False)
+        limit = spread("SPEED_LIMIT", lambda x: x.get("maxSpeedLimitInKmh") or 0, 0)
+        # Wo TomTom nichts sagt, gilt auf deutschen Autobahnen kein Limit. Anderswo fehlt einfach die Angabe
+        limit = [v or (0 if de and fast else None) for v, de, fast in zip(limit, german, highway)]
+    roads = []
+    for lo, hi, x in parts.get("IMPORTANT_ROAD_STRETCH", ()):
+        numbers = [_text(r) for r in x.get("roadNumbers") or []]
+        number = next((r for r in numbers if not r.upper().startswith("E")), "")
+        if number.isdigit():
+            number = ("A" if sum(highway[lo:hi]) * 2 > hi - lo else "B") + number
+        roads.append((number, cum[lo], cum[hi]))
+    notes = (["Fähre"] if "FERRY" in parts else []) + (["Vignette"] if "TOLL_VIGNETTE" in parts else [])
+    return _build(points, flow, highway, limit, ends, "TomTom", cruise, int(route["summary"].get("trafficDelayInSeconds") or 0), roads, notes)
 
 
 class Providers:
@@ -191,6 +294,9 @@ class Providers:
         self.http, self.store, self.open = http, store, open_
         self.notes = {}
         self.trails = deque(maxlen=12)  # TomTom-Säulen der letzten Strecken
+        self.rich = True  # TomTom nimmt die Zusatzangaben zu Tempolimit und Straßen an
+        self._ground = OrderedDict()  # Höhe je Rasterpunkt
+        self._nearby = OrderedDict()  # was es rund um eine Säule gibt
 
     @property
     def key(self):
@@ -198,39 +304,89 @@ class Providers:
 
     async def route(self, points, cruise, free=False, depart=None):
         """points: Start, Zwischenstopps, Ziel. free=True lässt TomTom aus. depart: Abfahrt später, als Zeitstempel."""
+        return (await self.routes(points, cruise, free=free, depart=depart))[0]
+
+    async def routes(self, points, cruise, free=False, depart=None, more=0, avoid=()):
+        """Wie route, dazu bis zu more andere Wege, die schnellste Strecke zuerst. avoid: etwa ("motorways",), das kann nur TomTom."""
+        more = more if len(points) == 2 else 0
         if self.key and not free:
             try:
-                path = ":".join(f"{a:.6f},{b:.6f}" for a, b in points)
-                params = [("key", self.key), ("traffic", "true"), ("travelMode", "car"), ("routeType", "fastest"),
-                          ("extendedRouteRepresentation", "distance"), ("extendedRouteRepresentation", "travelTime"),
-                          ("vehicleMaxSpeed", str(int(cruise) + 10))]
-                if depart:
-                    params.append(("departAt", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(depart))))
-                data = await self.http.json("GET", f"{TOMTOM}/routing/1/calculateRoute/{path}/json", params=params)
+                found = await self._tomtom_routes(points, cruise, depart, more, avoid)
                 self.notes.pop("tomtom", None)
-                return parse_tomtom_route(data, cruise)
-            except (ProviderError, KeyError, TypeError, ValueError) as e:
+                return found
+            except ProviderError as e:
                 LOG.warning("TomTom-Route: %s", e)
+                if avoid:
+                    return []
                 self.notes["tomtom"] = "TomTom antwortet nicht, Route ohne Verkehr"
+        if avoid:
+            return []
         path = ";".join(f"{b:.6f},{a:.6f}" for a, b in points)
         error = None
         for base in OSRM:
             try:
                 data = await self.http.json("GET", base + path, polite=1.1, params={
-                    "overview": "full", "geometries": "polyline6", "annotations": "distance,duration,speed", "steps": "false"})
-                return parse_osrm(data, cruise)
-            except (ProviderError, KeyError, TypeError) as e:
+                    "overview": "full", "geometries": "polyline6", "annotations": "distance,duration,speed", "steps": "true", "alternatives": str(more) if more else "false"})
+                return read(parse_osrm_all, data, cruise)
+            except ProviderError as e:
                 error = e
-        raise ProviderError(str(error) if isinstance(error, ProviderError) else "Der Routendienst antwortet nicht")
+        raise ProviderError(str(error or "Der Routendienst antwortet nicht"))
+
+    async def _tomtom_routes(self, points, cruise, depart=None, more=0, avoid=()):
+        path = ":".join(f"{a:.6f},{b:.6f}" for a, b in points)
+        params = [("key", self.key), ("traffic", "true"), ("travelMode", "car"), ("routeType", "fastest"),
+                  ("extendedRouteRepresentation", "distance"), ("extendedRouteRepresentation", "travelTime"),
+                  ("vehicleMaxSpeed", str(max(130, int(cruise) + 10)))]
+        if depart:
+            params.append(("departAt", _utc(depart)))
+        params += [("avoid", x) for x in avoid]
+        url = f"{TOMTOM}/routing/1/calculateRoute/{path}/json"
+        if self.rich:
+            try:
+                extra = [("sectionType", k) for k in SECTIONS] + ([("maxAlternatives", str(more))] if more else [])
+                return read(parse_tomtom_all, await self.http.json("GET", url, params=params + extra), cruise)
+            except ProviderError as e:
+                if "Status 400" not in str(e):
+                    raise
+                LOG.info("TomTom lehnt die Anfrage mit Zusatzangaben ab: %s", e)
+        found = read(parse_tomtom_all, await self.http.json("GET", url, params=params), cruise)
+        self.rich = False  # ohne Zusatzangaben geht es: also künftig ohne Tempolimits und andere Wege. Liegt es am Ziel, kommt es nicht bis hier
+        return found
+
+    async def travel(self, points, cruise, departs):
+        """Fahrzeit und Stau zu verschiedenen Abfahrten: [(Sekunden, Sekunden Stau) oder None]. Ohne TomTom leer."""
+        if not self.key:
+            return []
+        path = ":".join(f"{a:.6f},{b:.6f}" for a, b in points)
+
+        async def one(depart):
+            params = {"key": self.key, "traffic": "true", "travelMode": "car", "routeType": "fastest", "routeRepresentation": "summaryOnly", "vehicleMaxSpeed": max(130, int(cruise) + 10)}
+            if depart > time.time() + 120:
+                params["departAt"] = _utc(depart)
+            try:
+                return read(parse_summary, await self.http.json("GET", f"{TOMTOM}/routing/1/calculateRoute/{path}/json", params=params, timeout=12))
+            except ProviderError:
+                return None
+
+        return await asyncio.gather(*(one(d) for d in departs))
 
     # ---------- Ladesäulen ----------
 
-    async def stations(self, route, corridor_m=3000, min_kw=50, fresh=1200):
-        """Säulen mit CCS entlang der Route. Rückgabe: (Liste, Quelle).
+    async def stations(self, route, corridor_m=3000, min_kw=50, fresh=1200, light=False):
+        """Säulen mit CCS entlang der Route. Rückgabe: (Liste, Quelle). light: ohne die langsamen Quellen, wo die offenen Daten reichen.
 
         Zuerst zählen die offenen Daten: Dort melden die Betreiber selbst, mit Preis und Belegung. TomTom und OpenStreetMap
         ergänzen, was dort fehlt, und springen in den übrigen Ländern ein."""
         near = asyncio.create_task(self.open.along(route.points, route.cum, corridor_m, fresh)) if self.open else None
+        if light and near:
+            try:
+                sites, share = await near
+                found = [self._site(s) for s in sites if not s["ac"] and s["kw"] >= min_kw]
+                if found and share > 0.9:
+                    return join(found, [s for s in self.cached(route, corridor_m) if s["kw"] >= min_kw]), "offene Daten"
+            except Exception as e:  # noqa: BLE001 - dann eben über den langen Weg
+                LOG.info("Offene Säulendaten: %s", e)
+            near = asyncio.create_task(self.open.along(route.points, route.cum, corridor_m, fresh))
         free = asyncio.create_task(self._overpass(route, corridor_m))
         paid = asyncio.create_task(self._tomtom_stations(route, min_kw, 480 if corridor_m <= 5000 else 1500)) if self.key else None
         found, used, share = [], [], 0.0
@@ -250,7 +406,7 @@ class Providers:
                     found = join(found, extra)
                     if extra:
                         used.append("TomTom")
-                except (ProviderError, KeyError, TypeError, ValueError) as e:
+                except ProviderError as e:
                     LOG.warning("TomTom-Säulen: %s", e)
             try:
                 # Overpass ist oft langsam. Sind schon genug Säulen da, gibt es nur eine kurze Frist
@@ -292,7 +448,7 @@ class Providers:
         if share < 0.5:  # anderes Land oder keine Antwort
             try:
                 query = f'[out:json][timeout:20];nwr["amenity"="charging_station"]["socket:type2_combo"](around:{int(radius_m)},{lat:.4f},{lon:.4f});out center tags;'
-                extra = parse_overpass(await self._first(query))
+                extra = read(parse_overpass, await self._first(query))
                 self._remember(extra)
             except ProviderError:
                 dy, dx = radius_m / 111_000, radius_m / 111_000 / math.cos(math.radians(lat))
@@ -317,7 +473,7 @@ class Providers:
             data = await self.http.json("POST", f"{TOMTOM}/search/2/searchAlongRoute/electric%20vehicle%20station.json", params={
                 "key": self.key, "maxDetourTime": max_detour, "connectorSet": "IEC62196Type2CCS", "minPowerKW": min_kw, "limit": 20, "language": "de-DE"},
                 json={"route": {"points": [{"lat": a, "lon": b} for a, b in line]}})
-            return data.get("results") or []
+            return read(lambda d: [r for r in d.get("results") or [] if isinstance(r, dict)], data)
 
         for part in await asyncio.gather(*(piece(k) for k in range(pieces))):
             for r in part:
@@ -334,7 +490,11 @@ class Providers:
         around = ",".join(f"{a:.4f},{b:.4f}" for a, b in line)
         query = (f'[out:json][timeout:25];nwr["amenity"="charging_station"]["socket:type2_combo"]'
                  f'(around:{int(corridor_m)},{around});out center tags;')
-        return parse_overpass(await self._first(query))
+        return read(parse_overpass, await self._first(query))
+
+    async def overpass(self, query):
+        """Freie Abfrage an OpenStreetMap."""
+        return await self._first(query)
 
     async def _first(self, query):
         """Nacheinander gestartet, die erste brauchbare Antwort zählt."""
@@ -349,7 +509,7 @@ class Providers:
             for done in asyncio.as_completed(tasks):
                 try:
                     data = await done
-                    if data.get("elements") or not data.get("remark"):
+                    if isinstance(data, dict) and (data.get("elements") or not data.get("remark")):
                         return data
                 except ProviderError as e:
                     error = e
@@ -407,23 +567,30 @@ class Providers:
         try:
             data = await self.http.json("GET", f"{TOMTOM}/search/2/chargingAvailability.json", timeout=10, params={
                 "key": self.key, "chargingAvailability": ref, "connectorSet": "IEC62196Type2CCS"})
+            return read(parse_availability, data)
         except ProviderError:
             return None
-        return parse_availability(data)
 
     # ---------- Orte ----------
 
     async def search(self, text, near=None, free=False):
-        text = text.strip()[:120]
+        text = text.strip()[:2000]
         if len(text) < 2:
             return []
+        got = links.read(text) or (await self._unfold(text) if links.link(text) else None)
+        if got and "lat" in got:
+            name = got["name"] or await self.reverse(got["lat"], got["lon"]) or "Punkt auf der Karte"
+            return [{"name": name, "sub": f"{got['lat']:.5f}, {got['lon']:.5f}", "lat": got["lat"], "lon": got["lon"], "town": False}]
+        if links.link(text) and not got:
+            raise ProviderError("Mit diesem Link geht es nicht. Kopiere in Google Maps die Adresse")
+        text = (got["name"] if got else text)[:120]
         if self.key and not free:
             try:
                 params = {"key": self.key, "limit": 6, "countrySet": "DE,NL,BE,LU,DK,AT,CH,FR,PL,CZ", "language": "de-DE", "typeahead": "true"}
                 if near:
                     params |= {"lat": near[0], "lon": near[1]}
                 data = await self.http.json("GET", f"{TOMTOM}/search/2/search/{quote(text, safe='')}.json", params=params, timeout=10)
-                found = parse_tomtom_places(data)
+                found = read(parse_tomtom_places, data)
                 if found:
                     return found
             except ProviderError as e:
@@ -432,31 +599,42 @@ class Providers:
             params = {"q": text, "lang": "de", "limit": 6}
             if near:
                 params |= {"lat": near[0], "lon": near[1]}
-            found = parse_photon(await self.http.json("GET", PHOTON, params=params, timeout=10, polite=0.3))
+            found = read(parse_photon, await self.http.json("GET", PHOTON, params=params, timeout=10, polite=0.3))
             if found:
                 return found
         except ProviderError as e:
             LOG.warning("Photon: %s", e)
         data = await self.http.json("GET", NOMINATIM, timeout=10, polite=1.1, params={
             "q": text, "format": "jsonv2", "limit": 6, "accept-language": "de"})
-        return parse_nominatim(data)
+        return read(parse_nominatim, data)
+
+    async def _unfold(self, text):
+        """Kurzlink von Google Maps: Wohin er führt, steht in der ersten Antwort."""
+        url = links.link(text)
+        for _ in range(3):
+            if not links.is_short(url):
+                break
+            url = await self.http.follow(url)
+            if not links.link(url or ""):  # nur Kartendienste, nichts anderes abrufen
+                return None
+        return links.read(url)
 
     async def reverse(self, lat, lon):
         """Straße und Ort zu einer Position. Leer: dort ist nichts, None: Es antwortet niemand."""
         if self.key:
             try:
                 got = await self.http.json("GET", f"{TOMTOM}/search/2/reverseGeocode/{lat:.5f},{lon:.5f}.json", timeout=10, params={"key": self.key, "language": "de-DE"})
-                a = (got.get("addresses") or [{}])[0].get("address") or {}
+                a = read(lambda d: (d.get("addresses") or [{}])[0].get("address") or {}, got)
                 name = ", ".join(x for x in (a.get("streetName"), a.get("municipality")) if x)
                 if name:
                     return name[:80]
-            except (ProviderError, AttributeError) as e:
+            except ProviderError as e:
                 LOG.info("TomTom-Adresse: %s", e)
         try:
             got = await self.http.json("GET", PHOTON_BACK, timeout=10, polite=0.3, params={"lat": f"{lat:.5f}", "lon": f"{lon:.5f}", "lang": "de"})
-            p = ((got.get("features") or [{}])[0]).get("properties") or {}
+            p = read(lambda d: (d.get("features") or [{}])[0].get("properties") or {}, got)
             return ", ".join(x for x in (p.get("street") or p.get("name"), p.get("city") or p.get("county")) if x)[:80]
-        except (ProviderError, AttributeError) as e:
+        except ProviderError as e:
             LOG.info("Photon-Adresse: %s", e)
             return None
 
@@ -472,10 +650,63 @@ class Providers:
         else:
             params["current"] = fields
         try:
-            return parse_meteo(await self.http.json("GET", METEO, timeout=8, params=params))
-        except (ProviderError, KeyError, TypeError, ZeroDivisionError, IndexError) as e:
+            return read(parse_meteo, await self.http.json("GET", METEO, timeout=8, params=params))
+        except ProviderError as e:
             LOG.warning("Wetter: %s", e)
             return Weather()
+
+    async def skies(self, points, times):
+        """Wetter an jedem Punkt zu der Zeit, zu der das Auto dort ist. Fällt es aus, gelten 10 °C ohne Wind."""
+        first, last = min(times), max(times)
+        hour = lambda t: time.strftime("%Y-%m-%dT%H:00", time.gmtime(t))
+        params = {"latitude": ",".join(f"{p[0]:.3f}" for p in points), "longitude": ",".join(f"{p[1]:.3f}" for p in points), "wind_speed_unit": "ms",
+                  "hourly": "temperature_2m,wind_speed_10m,wind_direction_10m,precipitation", "start_hour": hour(first), "end_hour": hour(last + 3600)}
+        try:
+            data = await self.http.json("GET", METEO, timeout=8, params=params)
+            return read(parse_skies, data, times, first - first % 3600)
+        except ProviderError as e:
+            LOG.warning("Wetter: %s", e)
+            return [Weather() for _ in points]
+
+    async def heights(self, points):
+        """Höhe über dem Meer je Punkt. Leer, wenn der Dienst ausfällt: Dann rechnet der Planer eben."""
+        keys = [(round(a, 3), round(b, 3)) for a, b in points]
+        missing = list(dict.fromkeys(k for k in keys if k not in self._ground))
+
+        async def piece(part):
+            got = await self.http.json("GET", HEIGHTS, timeout=8, params={"latitude": ",".join(str(a) for a, _ in part), "longitude": ",".join(str(b) for _, b in part)})
+            self._ground.update(read(lambda d: {k: float(h) for k, h in zip(part, d["elevation"], strict=True)}, got))
+
+        try:
+            await asyncio.gather(*(piece(missing[i:i + 100]) for i in range(0, len(missing), 100)))
+            out = [self._ground[k] for k in keys]
+        except (ProviderError, KeyError) as e:
+            LOG.warning("Höhen: %s", e)
+            return []
+        while len(self._ground) > 30_000:
+            self._ground.popitem(last=False)
+        return out
+
+    async def nearby(self, lat, lon, when=None, radius_m=400):
+        """Essen, Einkauf und WC rund um eine Säule: [{name, kind, m, open}], das Nächste zuerst. open: None, wenn unbekannt."""
+        key = (round(lat, 4), round(lon, 4))
+        got = self._nearby.get(key)
+        if not got or time.time() - got[0] > 5 * 86400:
+            found = None
+            if self.key:
+                try:
+                    found = read(parse_nearby, await self.http.json("GET", f"{TOMTOM}/search/2/nearbySearch/.json", timeout=10, params={
+                        "key": self.key, "lat": f"{lat:.5f}", "lon": f"{lon:.5f}", "radius": radius_m, "limit": 100, "language": "de-DE", "openingHours": "nextSevenDays"}))
+                except ProviderError as e:
+                    LOG.info("Umgebung: %s", e)
+            if found is None:
+                around = f"(around:{radius_m},{lat:.5f},{lon:.5f})"
+                query = f'[out:json][timeout:15];(nwr["amenity"~"^(restaurant|fast_food|cafe|toilets|ice_cream)$"]{around};nwr["shop"~"^(supermarket|bakery|convenience|kiosk)$"]{around};);out center tags 60;'
+                found = read(parse_nearby_osm, await self._first(query), lat, lon)
+            got = self._nearby[key] = (time.time(), found)
+            while len(self._nearby) > 300:
+                self._nearby.popitem(last=False)
+        return [{"name": x["name"], "kind": x["kind"], "m": x["m"], "open": _open_at(x["hours"], when)} for x in got[1]]
 
     async def check(self):
         """Selbsttest für Installation und Einstellungen."""
@@ -743,6 +974,80 @@ def parse_meteo(data):
     return Weather(temp=sum(r["temperature_2m"] for r in rows) / n, wind=math.hypot(x, y),
                    wind_from=(math.degrees(math.atan2(x, y)) + 360) % 360,
                    rain=sum(r.get("precipitation") or 0 for r in rows) / n > 0.1, known=True)
+
+
+def _utc(ts):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+
+
+def parse_summary(data):
+    """Fahrzeit und Stau in Sekunden."""
+    got = data["routes"][0]["summary"]
+    return float(got["travelTimeInSeconds"]), float(got.get("trafficDelayInSeconds") or 0)
+
+
+def parse_skies(data, times, start):
+    """Stundenwerte je Ort, start: Zeitstempel der ersten Stunde."""
+    out = []
+    for place, t in zip(data if isinstance(data, list) else [data], times, strict=True):
+        h = place["hourly"]
+        i = min(len(h["temperature_2m"]) - 1, max(0, round((t - start) / 3600)))
+        temp, wind, course = (h[k][i] for k in ("temperature_2m", "wind_speed_10m", "wind_direction_10m"))
+        if temp is None:  # weiter in der Zukunft als die Vorhersage reicht
+            out.append(Weather())
+            continue
+        out.append(Weather(float(temp), float(wind or 0), float(course or 0), float(h["precipitation"][i] or 0) > 0.1, True))
+    return out
+
+
+FOOD = {"RESTAURANT": "Essen", "CAFE_PUB": "Café", "MARKET": "Einkauf"}
+SHOPS = re.compile(r"supermarkt|supermarket|hypermarket|bäcker|baker|convenience|lebensmittel", re.I)
+TOILET = re.compile(r"toilet|\bwc\b", re.I)
+
+
+def parse_nearby(data):
+    """Umgebung aus TomTom, Öffnungszeiten als Zeitstempel."""
+    out = []
+    for r in data["results"]:
+        poi = r.get("poi") or {}
+        codes = {c.get("code") for c in poi.get("classifications") or []}
+        words_ = " ".join(poi.get("categories") or [])
+        kind = "WC" if TOILET.search(words_) else next((v for k, v in FOOD.items() if k in codes), None) or ("Einkauf" if "SHOP" in codes and SHOPS.search(words_) else None)
+        if not kind or not poi.get("name"):
+            continue
+        if kind == "Essen" and re.search(r"fast food|schnell", words_, re.I):
+            kind = "Imbiss"
+        ranges = (poi.get("openingHours") or {}).get("timeRanges")
+        out.append({"name": poi["name"][:50], "kind": kind, "m": round(float(r.get("dist") or 0)), "hours": [[_stamp(x["startTime"]), _stamp(x["endTime"])] for x in ranges] if ranges else None})
+    return sorted(out, key=lambda x: x["m"])
+
+
+def _stamp(t):
+    """„2026-12-24“, 17 Uhr 30 in deutscher Zeit als Zeitstempel."""
+    y, m, d = (int(x) for x in t["date"].split("-"))
+    return dt.datetime(y, m, d, tzinfo=ZoneInfo("Europe/Berlin")).timestamp() + (int(t.get("hour") or 0) * 60 + int(t.get("minute") or 0)) * 60
+
+
+def _open_at(ranges, when):
+    if not ranges or when is None or not ranges[0][0] - 86400 < when < ranges[-1][1] + 86400:
+        return None
+    return any(a <= when < b for a, b in ranges)
+
+
+OSM_KIND = {"restaurant": "Essen", "fast_food": "Imbiss", "cafe": "Café", "ice_cream": "Café", "toilets": "WC", "supermarket": "Einkauf", "bakery": "Bäcker", "convenience": "Einkauf", "kiosk": "Einkauf"}
+
+
+def parse_nearby_osm(data, lat, lon):
+    out = []
+    for e in data.get("elements") or []:
+        t = e.get("tags") or {}
+        a, b = e.get("lat") or (e.get("center") or {}).get("lat"), e.get("lon") or (e.get("center") or {}).get("lon")
+        kind = OSM_KIND.get(t.get("amenity")) or OSM_KIND.get(t.get("shop"))
+        if a is None or not kind or t.get("access") in ("private", "no"):
+            continue
+        always = [[0, 4e9]] if t.get("opening_hours") == "24/7" else None
+        out.append({"name": (t.get("name") or t.get("brand") or kind)[:50], "kind": kind, "m": round(dist((lat, lon), (a, b))), "hours": always})
+    return sorted(out, key=lambda x: x["m"])
 
 
 def headwind(weather, a, b):

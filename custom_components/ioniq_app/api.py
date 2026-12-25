@@ -10,7 +10,9 @@ from homeassistant.components.http import KEY_HASS, HomeAssistantView
 
 from . import opendata, prices
 from .const import DOMAIN, VERSION
-from .planner import WEIGHT, PlanError
+from .desk import Bad, ids, number
+from .pause import WISHES
+from .planner import PlanError
 from .providers import ProviderError
 from .store import KEYS, Invalid
 
@@ -41,31 +43,6 @@ class PageView(HomeAssistantView):
             headers["Content-Security-Policy"] = CSP
             headers["Permissions-Policy"] = "geolocation=(self)"
         return web.Response(body=self.files[name], content_type=TYPES[name], charset="utf-8", headers=headers)
-
-
-class Bad(Exception):
-    pass
-
-
-def place(value):
-    """Ort aus der Anfrage prüfen."""
-    try:
-        lat, lon = float(value["lat"]), float(value["lon"])
-    except (KeyError, TypeError, ValueError):
-        raise Bad("Ort fehlt") from None
-    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-        raise Bad("Ort fehlt")
-    return {"lat": lat, "lon": lon, "name": str(value.get("name") or "Ziel")[:80], "sub": str(value.get("sub") or "")[:100]}
-
-
-def ids(value):
-    return [str(x)[:80] for x in value][:30] if isinstance(value, list) else []
-
-
-def number(value, low, high, text):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
-        raise Bad(text)
-    return float(value)
 
 
 class ApiView(HomeAssistantView):
@@ -101,19 +78,21 @@ class ApiView(HomeAssistantView):
     get = post = put = patch = delete = _run
 
 
-def public(plan):
-    return {k: v for k, v in plan.items() if k != "_track"}
-
-
 async def state(hub, _request, _rest, _body):
     s = hub.store.settings
     return {
         "version": VERSION, "now": time.time(), "car": hub.car.state, "problem": hub.car.problem, "consumption": hub.car.consumption(), "leasing": hub.car.leasing(),
         "charges": hub.car.charge_stats(), "trip": hub.trip.view(), "phone": (hub.car.phone() or {}).get("name"), "car_name": s["car"]["name"],
-        "home": hub.car.zone_home(), "cap": s["car"]["usable_kwh"],
+        "home": hub.car.zone_home(), "cap": s["car"]["usable_kwh"], "plan": {k: s["plan"][k] for k in ("cruise_kmh", "strategy", "arrival_soc")}, "tomtom": bool(s["tomtom_key"]),
         "agenda": {"next": hub.agenda.next(), "charge": hub.agenda.need()}, "km": {"today": hub.journal.today(), "week": hub.journal.week(), "month": hub.journal.month()},
-        "links": {"bad": [b["name"] for b in hub.guard.view()["bad"]], "fine": hub.guard.fine}, "update": hub.release.available,
+        "links": {"bad": [b["name"] for b in hub.guard.view()["bad"]], "fine": hub.guard.fine}, "update": hub.release.available, "pulse": hub.pulse.view(),
     }
+
+
+async def fresh(hub, request, rest, body):
+    """Beim Öffnen der App oder auf Knopfdruck: neue Werte vom Auto holen."""
+    await hub.pulse.fresh(wake=body.get("wake") is True)
+    return await state(hub, request, rest, body)
 
 
 async def agenda(hub, _request, rest, body):
@@ -193,42 +172,44 @@ async def search(hub, request, _rest, _body):
     return {"places": await hub.providers.search(request.query.get("q", ""), (lat, lon) if lat else None)}
 
 
-STEPS = {}  # was eine laufende Planung gerade tut, je Aufruf
+async def crowd(hub, request, rest, _body):
+    """Wie voll eine Säule über den Tag ist, zuletzt benutzt, Störungen."""
+    when = request.query.get("t", "")
+    return hub.providers.open.crowd.day((rest or [""])[0][:80], float(when) if when.replace(".", "", 1).isdigit() and float(when) < 4e9 else time.time())
 
 
-async def progress(_hub, request, _rest, _body):
-    return {"text": STEPS.get(request.query.get("t", ""), "")}
+async def picked(hub, _request, rest, _body):
+    """Diesen Vorschlag hat der Fahrer in Google Maps geöffnet. Fährt er damit los, begleitet die App genau den."""
+    hub.store.put("picked", (rest or [""])[0][:40])
+    return {}
+
+
+async def progress(hub, request, _rest, _body):
+    return hub.desk.steps.get(request.query.get("t", ""), {"text": ""})
 
 
 async def plan(hub, _request, _rest, body):
-    token = str(body.get("token") or "")[:40]
-    try:
-        return await planned(hub, body, lambda text: STEPS.update({token: text}) if token else None)
-    finally:
-        STEPS.pop(token, None)
+    return await hub.desk.plan(body)
 
 
-async def planned(hub, body, step):
-    start, dest = place(body.get("from")), place(body.get("to"))
-    soc = number(body.get("soc"), 1, 100, "Akkustand fehlt")
-    arrival, depart = body.get("arrival_soc"), body.get("depart")
-    if arrival is not None:
-        arrival = number(arrival, 3, 90, "Reserve fehlt")
-    now = time.time()
-    if depart is not None:
-        depart = number(depart, now - 86400, now + 60 * 86400, "Abfahrt höchstens zwei Monate im Voraus")
-    result = await hub.planner.plan(start, dest, soc, arrival_soc=arrival, exclude=ids(body.get("exclude")), pin=ids(body.get("pin")), only=ids(body.get("only")),
-                                    strategy=body.get("strategy") if body.get("strategy") in WEIGHT else None, now=max(now, depart) if depart else None, variants=True, step=step)
-    keep = [result] + [v["plan"] | {k: result[k] for k in ("strategy", "only")} for v in result["variants"] if v["plan"]["id"] != result["id"]]
-    for one in keep:
-        slim = {k: v for k, v in one.items() if k not in ("variants", "way")}
-        hub.store.run("INSERT OR REPLACE INTO plans VALUES(?,?,?)", (one["id"], int(now), json.dumps(slim)))
-    hub.store.run("DELETE FROM plans WHERE ts < ? OR rowid NOT IN (SELECT rowid FROM plans ORDER BY ts DESC, rowid DESC LIMIT 16)", (int(now) - 2 * 86400,))
-    recent = [r for r in hub.store.get("recent", []) if r["name"] != dest["name"]]
-    if not any(p["name"] == dest["name"] for p in hub.store.settings["places"]) and dest["name"] != "Zuhause":
-        hub.store.put("recent", ([dest] + recent)[:6])
-    # Der erste Vorschlag ist der Plan selbst, er steht nicht noch einmal in der Liste
-    return public(result) | {"variants": [{"tags": v["tags"], "plan": public(v["plan"]) if v["plan"]["id"] != result["id"] else None} for v in result["variants"]], "credit": opendata.CREDIT}
+async def plan_open(hub, _request, rest, _body):
+    """Ohne Angabe die zuletzt geplanten Fahrten, mit Kennung ein ganzer Plan."""
+    return hub.desk.open(rest[0]) if rest and rest[0] else {"plans": hub.desk.shelf()}
+
+
+async def adjust(hub, _request, _rest, body):
+    return await hub.desk.adjust(body)
+
+
+async def advice(hub, _request, rest, _body):
+    return await hub.desk.advice(rest[0] if rest else "")
+
+
+async def nearby(hub, request, _rest, _body):
+    lat, lon = query(request, "lat", -90, 90), query(request, "lon", -180, 180)
+    if lat is None or lon is None:
+        raise Bad("Ort fehlt")
+    return {"rows": await hub.providers.nearby(lat, lon, query(request, "t", 0, 4e9))}
 
 
 async def here(hub, request, _rest, _body):
@@ -258,8 +239,19 @@ async def chargers(hub, request, _rest, _body):
     return {"at": at, "sites": rows, "live": live, "complete": complete, "ts": int(time.time()), "credit": opendata.CREDIT}
 
 
+async def pauses(hub, request, _rest, _body):
+    """Was es rund um die Säulen in der Liste zu essen, zu kaufen und an Toiletten gibt: {Säule: {Wunsch: {name, kind, m}}}."""
+    lat, lon = query(request, "lat", -90, 90), query(request, "lon", -180, 180)
+    if lat is None or lon is None:
+        raise Bad("Ort fehlt")
+    rows, _ = await hub.chargers.around(lat, lon, query(request, "r", 1, 50, 15), fresh=7 * 86400, budget=6)
+    rows = [r for r in rows if r["ac"] == (request.query.get("ac") == "1")][:120]
+    note, now, look = await hub.planner.pause.load(rows), time.time(), hub.planner.pause.at
+    return {"whole": not note, "sites": {r["id"]: {w: x for w, x in look(r, now + r["drive"] * 60, tuple(WISHES)).items() if x} for r in rows}}
+
+
 async def recent(hub, _request, _rest, _body):
-    return {"places": hub.store.settings["places"], "recent": hub.store.get("recent", []), "home": hub.car.zone_home(), "me": hub.chargers.here()}
+    return {"places": hub.store.settings["places"], "recent": hub.store.get("recent", []), "home": hub.car.zone_home(), "me": hub.chargers.here(), "plans": hub.desk.shelf()}
 
 
 async def trip_get(hub, _request, _rest, _body):
@@ -269,10 +261,7 @@ async def trip_get(hub, _request, _rest, _body):
 async def trip_post(hub, _request, rest, body):
     action, trip = (rest or [""])[0], hub.trip
     if action == "start":
-        row = hub.store.one("SELECT data FROM plans WHERE id=?", (str(body.get("plan_id", "")),))
-        if not row:
-            raise Bad("Der Plan ist abgelaufen. Bitte neu berechnen")
-        return await trip.start(json.loads(row["data"]))
+        return await trip.start(hub.desk.startable(body.get("plan_id")))
     if not trip.active:
         return trip.view()
     if action == "stop":
@@ -283,6 +272,13 @@ async def trip_post(hub, _request, rest, body):
                             body.get("acc") if isinstance(body.get("acc"), (int, float)) else 30, ts / 1000 if isinstance(ts, (int, float)) and ts > 1e12 else None)
     elif action == "soc":
         await trip.manual_soc(number(body.get("soc"), 1, 100, "Akkustand fehlt"))
+    elif action == "go":
+        trip.go()
+        trip.save()
+    elif action == "skip":
+        await trip.skip_halt()
+    elif action == "swap":
+        await trip.swap(body.get("yes") is not False)
     elif action == "replan":
         await trip.replan(exclude=ids(body.get("exclude")), pin=ids(body.get("pin")))
     else:
@@ -305,7 +301,7 @@ async def test(hub, _request, rest, _body):
 
 ROUTES = {
     ("GET", "state"): state, ("GET", "history"): history, ("GET", "charges"): charges, ("PATCH", "charges"): charges, ("GET", "settings"): settings_get,
-    ("PUT", "settings"): settings_put, ("GET", "search"): search, ("GET", "places"): recent, ("POST", "plan"): plan, ("GET", "progress"): progress, ("GET", "trip"): trip_get,
+    ("POST", "fresh"): fresh, ("PUT", "settings"): settings_put, ("GET", "search"): search, ("GET", "places"): recent, ("POST", "plan"): plan, ("GET", "plan"): plan_open, ("POST", "adjust"): adjust, ("GET", "advice"): advice, ("GET", "nearby"): nearby, ("GET", "pauses"): pauses, ("GET", "progress"): progress, ("GET", "crowd"): crowd, ("POST", "picked"): picked, ("GET", "trip"): trip_get,
     ("POST", "trip"): trip_post, ("POST", "test"): test, ("GET", "here"): here, ("GET", "chargers"): chargers, ("GET", "agenda"): agenda, ("POST", "agenda"): agenda,
     ("GET", "journeys"): journeys, ("GET", "links"): links, ("POST", "links"): links, ("GET", "update"): update, ("POST", "update"): update,
 }

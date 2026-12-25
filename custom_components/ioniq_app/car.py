@@ -159,15 +159,32 @@ def read(car, states, now):
     out["soc_src"] = SOURCE_NAME[car["source"]]
     out["ts"] = max(seen) if seen else None
     out["age_min"] = None if out["ts"] is None else max(0, round((now - out["ts"]) / 60))
+    out["asked"] = stamp((states.get(ids.get(soc_field, "")) or {}).get("last_reported"))  # so frisch ist die Abfrage, nicht der Wert
     last = raw("last_session")
     out["last_session"] = (last or {}).get("attributes") if last else None
     return out
 
 
+def blend(one, two):
+    """Zwei Quellen für dasselbe Auto: Die jüngere gilt, die ältere füllt nur Lücken."""
+    new, old = (one, two) if (one["soc_ts"] or 0) >= (two["soc_ts"] or 0) else (two, one)
+    out = dict(new)
+    for key, value in old.items():
+        if key in ("doors", "tyres"):
+            out[key] = {k: new[key][k] if new[key][k] is not None else v for k, v in value.items()}
+        elif out.get(key) is None:
+            out[key] = value
+    if (old["pos_ts"] or 0) > (new["pos_ts"] or 0) and old["lat"] is not None:
+        out |= {k: old[k] for k in ("lat", "lon", "pos_ts")}
+    if not out["charging"]:
+        out["left_min"] = out["power_kw"] = None
+    return out | {"asked": max(one["asked"] or 0, two["asked"] or 0) or None}
+
+
 def empty(now):
     """Bild ohne Auto-Integration, etwa wenn nur Android Auto Werte liefert."""
     nothing = dict.fromkeys(("name", "soc", "soc_ts", "range", "odo", "charging", "plugged", "left_min", "limit_ac", "limit_dc", "power_kw", "temp", "climate",
-                             "locked", "boot", "bonnet", "tyre_warn", "aux", "ignition", "lat", "lon", "pos_ts", "warnings", "ts", "age_min", "last_session", "soc_src"))
+                             "locked", "boot", "bonnet", "tyre_warn", "aux", "ignition", "lat", "lon", "pos_ts", "warnings", "ts", "age_min", "last_session", "soc_src", "asked"))
     corners = dict.fromkeys(("fl", "fr", "rl", "rr"))
     return nothing | {"source": "auto", "source_name": "Android Auto", "doors": dict(corners), "tyres": dict(corners)}
 
@@ -201,6 +218,9 @@ class CarService:
             self.problem = self.problem or "In Home Assistant ist noch kein Auto eingerichtet"
             return before, None
         self.state = read(car, self.bridge, now) if car else empty(now)
+        twin = car and self._twin(car, self.state, now)
+        if twin:
+            self.state = blend(self.state, twin)
         if live and (self.state["soc_ts"] is None or live["ts"] > self.state["soc_ts"]):
             self.state |= {"soc": live["soc"], "soc_ts": live["ts"], "ts": max(live["ts"], self.state["ts"] or 0), "soc_src": "Android Auto",
                            "age_min": max(0, round((now - live["ts"]) / 60))}
@@ -262,6 +282,15 @@ class CarService:
             return (got["soc"] is not None, car["source"] == "pleos", got["ts"] or 0)
 
         return max(self.cars.values(), key=fresh) if self.cars else None
+
+    def _twin(self, car, seen, now):
+        """Dasselbe Auto aus der anderen Integration. Der Kilometerstand verrät, ob es wirklich dasselbe ist."""
+        for other in self.cars.values():
+            if other["source"] != car["source"]:
+                got = read(other, self.bridge, now)
+                if got["soc"] is not None and (got["odo"] is None or seen["odo"] is None or abs(got["odo"] - seen["odo"]) < 300):
+                    return got
+        return None
 
     def zone_home(self):
         a = (self.bridge.get("zone.home") or {}).get("attributes", {})

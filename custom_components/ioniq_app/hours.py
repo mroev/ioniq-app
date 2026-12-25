@@ -87,8 +87,10 @@ def from_osm(text):
         if not spans and rest.lower() not in ("off", "closed"):
             return None
         for d in chosen:
-            week[d] = [[d, int(a) * 60 + int(b), max(int(c) * 60 + int(e), int(a) * 60 + int(b) + 1)] for a, b, c, e in spans]
-    out = [x for d in sorted(week) for x in week[d]]
+            week[d] = [[d, int(a) * 60 + int(b), int(c) * 60 + int(e)] for a, b, c, e in spans]
+    out = []
+    for d, a, b in (x for d in sorted(week) for x in week[d]):
+        out += [[d, a, b]] if b > a else [[d, a, 1440], *([[(d + 1) % 7, 0, b]] if b else [])]  # bis nach Mitternacht
     return out or None
 
 

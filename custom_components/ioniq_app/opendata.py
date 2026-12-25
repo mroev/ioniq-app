@@ -13,12 +13,14 @@ import logging
 import math
 import os
 import sqlite3
+import threading
 import time
 import zlib
 from collections import OrderedDict
 from pathlib import Path
 
 from . import hours, prices
+from .crowd import Crowd
 from .geo import at, dist
 
 LOG = logging.getLogger("ioniq.opendata")
@@ -244,12 +246,14 @@ class OpenData:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.executescript(SCHEMA)
+        self.crowd = Crowd(self.db)
         self.memory = OrderedDict()   # Schlüssel -> (Zeit, Säulen)
         self.known = {}               # Tarif -> Preis
         self.gate = {land: asyncio.Semaphore(n) for land, n in WORKERS.items()}
         self.running = {}             # laufende Kacheln, damit niemand doppelt fragt
         self.jobs = set()
         self.locks = {land: asyncio.Lock() for land in LANDS}
+        self.pen = threading.Lock()   # Preislisten schreibt immer nur einer
         self.trouble = {}             # Land -> Text
 
     def close(self):
@@ -275,6 +279,11 @@ class OpenData:
         while len(self.memory) > 600:
             self.memory.popitem(last=False)
         return got
+
+    def fast_in(self, t, kw=100):
+        """Stehen in der Kachel Schnelllader? Unbekannte Kacheln zählen mit."""
+        got = [self._stored(f"{land}:{t[0]}:{t[1]}") for land in lands(*t)]
+        return any(g is None or any(not s["ac"] and s["kw"] >= kw for s in g[1]) for g in got)
 
     def stored(self, lat, lon, metres):
         """Schon bekannte Säulen rund um einen Punkt, ohne Anfrage."""
@@ -328,6 +337,7 @@ class OpenData:
         found = self._parse(land, await self._ask(land, bounds(i, j)))
         now = int(self.clock())
         self.memory[key] = (now, found)
+        self.crowd.learn(found, now)
         self.db.execute("INSERT INTO tiles VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET ts=excluded.ts, data=excluded.data", (key, now, json.dumps(found, ensure_ascii=False)))
         self.trouble.pop(land, None)
 
@@ -448,15 +458,20 @@ class OpenData:
             if not items or offset >= int(data.get("total_count") or 0):
                 break
             await asyncio.sleep(1.5)
-        self._store_tariffs(self.db, "DE", rows.items())
+        self._store_tariffs(self.db, "DE", rows)
         return len(rows)
 
-    @staticmethod
-    def _store_tariffs(db, land, rows):
-        db.execute("BEGIN")
-        db.execute("DELETE FROM tariffs WHERE land=?", (land,))
-        db.executemany("INSERT OR REPLACE INTO tariffs VALUES(?,?,?)", ((land, k, v) for k, v in rows))
-        db.execute("COMMIT")
+    def _store_tariffs(self, db, land, rows):
+        """Eine ganze Preisliste austauschen. rows ist fertig ausgewertet, damit die Datenbank nur kurz gesperrt ist."""
+        with self.pen:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute("DELETE FROM tariffs WHERE land=?", (land,))
+                db.executemany("INSERT OR REPLACE INTO tariffs VALUES(?,?,?)", [(land, k, v) for k, v in rows.items()])
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
 
     async def _tariffs_nl(self):
         """97 MB Text, gepackt knapp 5. Deshalb Stück für Stück entpacken und in einem Nebenfaden auswerten."""
@@ -465,11 +480,11 @@ class OpenData:
         return await asyncio.to_thread(self._unpack_nl, packed, day)
 
     def _unpack_nl(self, packed, day):
-        rows = ((f"{t.get('party_id')}|{t.get('id')}", json.dumps(price)) for t in stream(packed) if (price := prices.compact_nl(t, day)))
+        rows = {f"{t.get('party_id')}|{t.get('id')}": json.dumps(price) for t in stream(packed) if (price := prices.compact_nl(t, day))}
         db = self.db if self.path == ":memory:" else sqlite3.connect(self.path, isolation_level=None, timeout=30)
         try:
             self._store_tariffs(db, "NL", rows)
-            return db.execute("SELECT count(*) FROM tariffs WHERE land='NL'").fetchone()[0]
+            return len(rows)
         finally:
             if db is not self.db:
                 db.close()

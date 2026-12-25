@@ -174,7 +174,17 @@ def charger_text(r):
     return f"{r['name']}, {r['ct']:.0f} ct, {r['km']:.0f} km"[:250]
 
 
+def next_stop(h):
+    """Der nächste Ladestopp oder das nächste Zwischenziel der laufenden Fahrt."""
+    return h.trip.view().get("next") if h.trip.active else None
+
+
+def stop_text(r):
+    return (f"{r['name']} in {r['km']:.0f} km, bis {r['goal']} % laden" if r["kind"] == "stop" else f"{r['name']} in {r['km']:.0f} km")[:250]
+
+
 TARGETS = (
+    ("target_stop", "Ziel: nächster Halt", next_stop, stop_text, "mdi:map-marker-path"),
     ("target_best", "Ziel: beste Säule", lambda h: h.chargers.best(), charger_text, "mdi:ev-station"),
     ("target_cheap", "Ziel: günstigste Säule", lambda h: h.chargers.cheapest(), charger_text, "mdi:ev-station"),
     ("target_next", "Ziel: nächster Termin", lambda h: h.agenda.next(), lambda r: f"{r['title'][:200]}, los um {clock_text(r['leave'])}", "mdi:calendar-clock"),

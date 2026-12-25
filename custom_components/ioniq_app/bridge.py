@@ -1,9 +1,10 @@
 """Alles, was mit Home Assistant spricht: Zustände, Registry, Kalender, Mitteilungen."""
 
+import asyncio
 import datetime as dt
 import logging
 
-from homeassistant.config_entries import SOURCE_REAUTH
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -55,6 +56,36 @@ class Bridge:
                 out += [{"entity_id": e.entity_id, "platform": e.platform, "unique_id": e.unique_id, "device_id": e.device_id, "disabled_by": e.disabled_by}
                         for e in er.async_entries_for_config_entry(entities, entry.entry_id)]
         return out, names
+
+    async def _call(self, domain, service, data, wait):
+        try:
+            async with asyncio.timeout(wait):
+                await self.hass.services.async_call(domain, service, data, blocking=True)
+        except TimeoutError:
+            raise BridgeError("Hyundai antwortet nicht rechtzeitig") from None
+        except (HomeAssistantError, ValueError, KeyError) as err:
+            raise BridgeError(str(err) or type(err).__name__) from err
+
+    async def poll(self):
+        """Beim Hersteller abholen, was das Auto zuletzt geschickt hat. Es selbst weckt das nicht."""
+        jobs = [self._call("pleos_vehicle_data", "refresh", {"config_entry_id": e.entry_id}, 25) for e in self.hass.config_entries.async_entries("pleos_vehicle_data")
+                if e.state is ConfigEntryState.LOADED and self.hass.services.has_service("pleos_vehicle_data", "refresh")]
+        if self._bluelink("update"):
+            jobs.append(self._call("kia_uvo", "update", {}, 40))
+        got = await asyncio.gather(*jobs, return_exceptions=True)
+        problems = [x for x in got if isinstance(x, BaseException)]
+        if problems and len(problems) == len(got):
+            raise problems[0]
+
+    def _bluelink(self, service):
+        return self.hass.services.has_service("kia_uvo", service) and any(e.state is ConfigEntryState.LOADED for e in self.hass.config_entries.async_entries("kia_uvo"))
+
+    def can_wake(self):
+        return self._bluelink("force_update")
+
+    async def wake(self):
+        """Bluelink fragt das Auto selbst. Das dauert, dafür ist der Stand danach frisch."""
+        await self._call("kia_uvo", "force_update", {}, 120)
 
     def phones(self):
         """Handys mit Companion App: Name, Standort und Werte aus Android Auto."""

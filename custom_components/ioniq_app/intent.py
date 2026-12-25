@@ -11,7 +11,8 @@ from homeassistant.helpers import intent
 from .agenda import clock_text, local
 from .const import DOMAIN
 from .geo import dist
-from .planner import profile
+from .desk import Bad
+from .planner import PlanError, profile
 from .providers import ProviderError
 
 
@@ -92,13 +93,49 @@ async def driven(hub, zeitraum="heute"):
     return f"Du bist {when} {km(value)} gefahren." if value else f"Du bist {when} noch nicht gefahren."
 
 
-async def reach(hub, ort):
-    car, home = hub.car.state or {}, hub.car.zone_home()
+def where(hub):
+    """Akkustand und Standort des Autos oder ein Satz, warum es nicht geht."""
+    car = hub.car.state or {}
     if car.get("soc") is None:
-        return "Vom Auto kommt gerade kein Akkustand."
+        return None, "Vom Auto kommt gerade kein Akkustand."
     start = {"lat": car["lat"], "lon": car["lon"]} if car.get("lat") is not None else hub.chargers.here()
-    if start is None:
-        return "Ich weiß gerade nicht, wo das Auto steht."
+    return (start, None) if start else (None, "Ich weiß gerade nicht, wo das Auto steht.")
+
+
+async def plan(hub, ort, back=False):
+    start, problem = where(hub)
+    if problem:
+        return problem
+    home = hub.car.zone_home()
+    try:
+        spot = await hub.agenda.find(ort, home, (start["lat"], start["lon"]))
+        if spot is None:
+            return f"{ort} habe ich nicht gefunden."
+        ask = {"from": {"lat": start["lat"], "lon": start["lon"], "name": "Mein Standort"}, "to": {"lat": spot["lat"], "lon": spot["lon"], "name": spot["name"].split(",")[0]}, "soc": hub.car.state["soc"]}
+        got = await hub.desk.plan(ask | ({"back": 120} if back else {}))
+    except (Bad, PlanError, ProviderError) as e:
+        return f"{e}."
+    name, stops, minutes = ask["to"]["name"], got["stops"], round(got["total_min"])
+    if not stops:
+        text = f"{name}{' hin und zurück' if back else ''}: {spoken(minutes)} ohne Laden, Ankunft um {clock_text(got['eta'])} Uhr mit {got['arrival_soc']:.0f} Prozent."
+    else:
+        first = stops[0]
+        more = f" und {len(stops) - 1} weiteren Stopp{'s' if len(stops) > 2 else ''}" if len(stops) > 1 else ""
+        text = f"{name}{' hin und zurück' if back else ''}: {spoken(minutes)} mit Laden bei {first['name']}{more}, zusammen {got['charge_min']:.0f} Minuten für rund {got['cost']:.0f} Euro. Ankunft um {clock_text(got['eta'])} Uhr mit {got['arrival_soc']:.0f} Prozent."
+    if await hub.trip.push(f"Route nach {name}", text.split(": ", 1)[1], tag="plan", path=f"/ioniq-app#route/{got['id']}", icon="mdi:map-marker-path"):
+        text += " Der Plan liegt auf deinem Handy."
+    return text
+
+
+async def plan_back(hub, ort):
+    return await plan(hub, ort, True)
+
+
+async def reach(hub, ort):
+    start, problem = where(hub)
+    if problem:
+        return problem
+    car, home = hub.car.state or {}, hub.car.zone_home()
     a = (start["lat"], start["lon"])
     try:
         spot = await hub.agenda.find(ort, home, a)
@@ -126,6 +163,8 @@ ANSWERS = {
     "IoniqCheapCharger": ("Nennt die günstigste offene Schnellladesäule in der Nähe des Nutzers mit Preis und Entfernung", None, cheap),
     "IoniqBestCharger": ("Nennt die beste Schnellladesäule in der Nähe aus Preis, Weg und Ladezeit", None, best),
     "IoniqReach": ("Sagt, ob der Akku des Elektroautos bis zu einem Ort reicht und mit wie viel Prozent es ankommt", "ort", reach),
+    "IoniqPlan": ("Plant die Route mit Ladestopps vom Standort des Autos zu einem Ort und schickt sie aufs Handy", "ort", plan),
+    "IoniqPlanBack": ("Plant die Route mit Ladestopps zu einem Ort und wieder zurück und schickt sie aufs Handy", "ort", plan_back),
     "IoniqLeave": ("Sagt, wann der Nutzer zum nächsten Termin mit Ort losfahren muss", None, leave),
     "IoniqBattery": ("Nennt Akkustand und Reichweite des Elektroautos", None, battery),
     "IoniqDriven": ("Nennt die gefahrenen Kilometer: heute, woche oder monat", "zeitraum", driven),

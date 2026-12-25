@@ -6,15 +6,39 @@ Privates Projekt, steht in keiner Verbindung zu Hyundai.
 
 ## Was sie kann
 
-- **Auto:** Akku, Reichweite nach eigenem Verbrauch, Türen, Reifendruck, Kilometerstand
-- **Route:** Ladestopps nach Akkustand, Tempo, Wetter, Ladekurve und echtem Preis, mit Vergleich von empfohlener, günstigster und schnellster Lösung, allen Säulen am Weg und Übergabe an Google Maps
-- **Fahrt:** rechnet den Akku mit, erkennt Mehrverbrauch und Abweichungen, plant neu und schickt eine Mitteilung
-- **Laden:** Säulen in der Nähe auf Karte und Liste mit Preis, freien Plätzen, Öffnungszeit und den Kosten bis zum Ladeziel, dazu das Protokoll mit Energie und Kosten je Ladung
+- **Auto:** Akku, Reichweite nach eigenem Verbrauch, Türen, Reifendruck, Kilometerstand, beim Öffnen frisch abgefragt
+- **Route:** Ladestopps nach Akkustand, Tempo, Wetter und Höhe je Abschnitt, Ladekurve und dem echten Preis zur Ankunftszeit. Mit Zwischenzielen, Rückfahrt, Wunschankunft, anderen Wegen und Pausen mit WC, Essen oder Einkauf, Übergabe an Google Maps
+- **Fahrt:** rechnet den Akku mit, achtet auf Verkehr, Verbrauch und freie Plätze, sucht unterwegs weiter nach etwas Besserem und schickt eine Mitteilung
+- **Laden:** Säulen in der Nähe auf Karte und Liste mit Preis, freien Plätzen, Öffnungszeit und den Kosten bis zum Ladeziel, auf Wunsch nur mit WC, Essen oder Einkauf in Laufweite, dazu das Protokoll mit Energie und Kosten je Ladung
 - **Termine:** liest Termine mit Ort aus den Kalendern von Home Assistant und rechnet mit Verkehr, Wetter und Akku aus, wann es losgeht, ob ein Ladestopp nötig ist und ob der Akku für den Tag reicht
 - **Fahrten:** Fahrtenbuch aus Kilometerstand, Akku und Standort, mit Verbrauch und Kosten je Fahrt, Woche und Monat
 - **Leasing:** erlaubte gegen gefahrene Kilometer, Prognose bis zum Vertragsende
 - **Verbindungen:** startet Integrationen neu, deren Dienst im Internet nichts mehr liefert, und sagt Bescheid, wenn das nicht hilft oder eine Anmeldung abläuft
 - **Tankpreise:** alle Tankstellen im Umkreis von bis zu 25 km als Sensoren für Karte und Liste, unterwegs um das Handy statt um das Zuhause. Braucht einen eigenen, kostenlosen Schlüssel von [Tankerkönig](https://onboarding.tankerkoenig.de), Eingabe in der App unter „Mehr“ → „Tankpreise“
+
+## Route
+
+Die Suche geht jede sinnvolle Folge von Säulen und Ladezielen durch und rechnet die besten auf der echten Strecke nach. Das Ziel darf ein Ort, eine Adresse, Koordinaten oder ein Link aus Google Maps, Apple Karten oder OpenStreetMap sein.
+
+- **Vorschläge:** empfohlen, am günstigsten, am schnellsten, anderer Weg, ohne Autobahn, langsamer ohne Laden. Karten gibt es nur für das, was sich lohnt
+- **Fahrweise und Pause:** Tempo, Zeit gegen Preis, Räder hinten oder auf dem Dach, Dachbox, Autobahn, Maut oder Fähren meiden, WC, Essen oder Einkauf an einem Stopp. Essen gilt nur, wenn die Ladung mindestens eine Viertelstunde dauert
+- **Geht es besser?** Was ein anderes Tempo, eine andere Abfahrt, ein vollerer Start oder ein Tarif mit Grundgebühr auf dieser Fahrt bringt
+- **Belegung:** Die App merkt sich, wie voll die Säulen auf den eigenen Strecken je Wochentag und Stunde sind, und rechnet mit dem Risiko zu warten. Das braucht ein paar Wochen
+
+## Unterwegs
+
+Die Begleitung beginnt mit „Losfahren“ oder von selbst, sobald das Handy oder das Auto einer Planung der letzten Stunden folgt. Biegt die Fahrt bald wieder ab, endet sie still. Alle paar Minuten prüft die App Position, Akku, Verkehr und Belegung. Eine Mitteilung kommt,
+
+- wenn der Akku nicht mehr reicht, die nächste Säule voll oder gestört ist oder die Fahrt die Strecke verlässt. Dann ist der neue Plan schon fertig
+- wenn eine andere Säule oder ein anderer Weg klar besser ist. „Übernehmen“ wechselt, sonst bleibt alles, wie es ist. Verglichen wird mit der Ankunft und den Kosten, die gerade angezeigt werden
+- wenn der Verkehr mindestens zehn Minuten kostet, wenn es Zeit zum Vorheizen ist und wenn genug geladen ist
+- wenn vom Auto lange kein Akkustand kam. Die Antwort lässt sich direkt in die Mitteilung schreiben
+
+Navigieren tut weiter Google Maps.
+
+## Autodaten
+
+Die Hyundai-Schnittstelle gibt nur weiter, was das Auto zuletzt gemeldet hat, und kann es nicht wecken. Die App fragt sie beim Öffnen, beim Fahren und beim Laden öfter ab und zeigt getrennt, wann gefragt wurde und wann das Auto sich gemeldet hat. Mit Kia Uvo / Hyundai Bluelink als zweiter Quelle weckt ein Knopf das Auto, auf Wunsch auch das Öffnen der App, höchstens 15-mal am Tag.
 
 ## Termine
 
@@ -26,11 +50,11 @@ Zwei Mitteilungen gehören dazu, beide abschaltbar: kurz vor der Abfahrt mit Lin
 
 ## Android Auto
 
-Die Sensoren `Ziel: beste Säule`, `Ziel: günstigste Säule` und `Ziel: nächster Termin` haben Koordinaten. Die App von Home Assistant zeigt sie in Android Auto unter „Navigation“, Antippen startet die Navigation.
+Die Sensoren `Ziel: beste Säule`, `Ziel: günstigste Säule`, `Ziel: nächster Halt` und `Ziel: nächster Termin` haben Koordinaten. Die App von Home Assistant zeigt sie in Android Auto unter „Navigation“, Antippen startet die Navigation.
 
 ## Fragen an den Assistenten
 
-Der eingebaute Assistent von Home Assistant versteht auf Deutsch zum Beispiel: „Wo kann ich günstig laden?“, „Reicht der Akku bis Hamburg?“, „Wann muss ich los?“, „Wie weit komme ich noch?“, „Wie viele Kilometer bin ich diese Woche gefahren?“. Die Sätze liegen in `custom_sentences/de/ioniq_app.yaml` und werden bei jedem Update neu geschrieben.
+Der eingebaute Assistent von Home Assistant versteht auf Deutsch zum Beispiel: „Wo kann ich günstig laden?“, „Reicht der Akku bis Hamburg?“, „Wann muss ich los?“, „Wie weit komme ich noch?“, „Plane die Route nach Hamburg und zurück“, „Wie viele Kilometer bin ich diese Woche gefahren?“. Die Sätze liegen in `custom_sentences/de/ioniq_app.yaml` und werden bei jedem Update neu geschrieben.
 
 ## Update und Pakete
 
@@ -100,7 +124,7 @@ Bevorzugte Betreiber bekommen einen kleinen Vorsprung. Liegt keiner davon am Weg
 
 Die App von Home Assistant für Android beantwortet die Ortung im Browser nicht. Dort nimmt die App den Standort, den Home Assistant vom Handy kennt, und fragt ihn vorher frisch ab.
 
-Ohne Schlüssel nutzt die App außerdem OSRM, OpenStreetMap (Overpass, Photon) und Open-Meteo. Mit einem kostenlosen TomTom-Schlüssel kommen Verkehr und die Belegung weiterer Säulen dazu.
+Ohne Schlüssel nutzt die App außerdem OSRM, OpenStreetMap (Overpass, Photon) und Open-Meteo. Was es rund um die Säulen gibt, kommt aus OpenStreetMap und bleibt 45 Tage gespeichert. Mit einem kostenlosen TomTom-Schlüssel kommen Verkehr und die Belegung weiterer Säulen dazu.
 
 ### Sensoren
 

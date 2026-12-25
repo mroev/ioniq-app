@@ -18,6 +18,16 @@ intents:
           - "(reicht|langt) (der akku|mein akku|die reichweite|das) [noch] (bis nach|bis zum|bis zur|bis|nach|für) {ort}"
           - "(komme|komm) ich [noch] [ohne laden] (bis nach|bis zum|bis zur|bis|nach|zum|zur) {ort}"
           - "schaffe ich es [noch] [ohne laden] (bis nach|bis zum|bis zur|bis|nach|zum|zur) {ort}"
+  IoniqPlan:
+    data:
+      - sentences:
+          - "(plane|plan) [mir] [die|eine] (route|strecke|fahrt) (nach|zu|zum|zur|bis nach) {ort}"
+          - "(plane|plan) [mir] (nach|zum|zur) {ort}"
+          - "wie komme ich [mit dem auto|mit dem ioniq] (nach|zum|zur) {ort}"
+  IoniqPlanBack:
+    data:
+      - sentences:
+          - "(plane|plan) [mir] [die|eine] (route|strecke|fahrt) (nach|zu|zum|zur) {ort} [hin] und (zurück|wieder zurück)"
   IoniqLeave:
     data:
       - sentences:

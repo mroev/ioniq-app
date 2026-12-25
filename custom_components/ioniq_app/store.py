@@ -15,6 +15,7 @@ DEFAULTS = {
         "heat_pump": True,
         "ac_kw": 11,
         "device": "",
+        "wake": True,
     },
     "plan": {
         "arrival_soc": 15,
@@ -49,6 +50,7 @@ DEFAULTS = {
         "low_soc": 20,
         "precondition": True,
         "reroute": True,
+        "sense": True,
         "auto_navigate": False,
         "high_accuracy": True,
         "stale_hours": 36,
@@ -78,6 +80,7 @@ CREATE TABLE IF NOT EXISTS journeys(id INTEGER PRIMARY KEY, start INTEGER, end I
   temp REAL, lat0 REAL, lon0 REAL, lat1 REAL, lon1 REAL, name0 TEXT, name1 TEXT, odo REAL);
 CREATE TABLE IF NOT EXISTS stations(id TEXT PRIMARY KEY, lat REAL, lon REAL, data TEXT, seen INTEGER);
 CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, ts INTEGER, data TEXT);
+CREATE TABLE IF NOT EXISTS pause(spot TEXT PRIMARY KEY, ts INTEGER, data TEXT);
 CREATE TABLE IF NOT EXISTS events(ts INTEGER, kind TEXT, text TEXT);
 CREATE INDEX IF NOT EXISTS stations_pos ON stations(lat, lon);
 """
@@ -120,7 +123,10 @@ class Store:
             saved = upgrade(saved)
             if saved:
                 self.put("settings", saved)
-            self.put("settings_version", 2)
+        if self.get("settings_version", 1) < 3:
+            # Seit 1.5 rechnet das Modell rund 3,5 % mehr Verbrauch. Was die App aus alten Fahrten gelernt hat, bezieht sich auf das alte
+            self.db.execute("UPDATE drives SET model = model * 1.035")
+            self.put("settings_version", 3)
         self._settings = merge(DEFAULTS, saved)
 
     def close(self):

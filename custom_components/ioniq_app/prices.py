@@ -10,7 +10,8 @@ from zoneinfo import ZoneInfo
 
 TZ = ZoneInfo("Europe/Berlin")
 AS_OF = "2026-12-24"
-# Betreiber, App oder Karte, ((bis kW, ct/kWh), …), gültig ab, gültig bis. Deutschland, ohne Grundgebühr, eigene Säulen des Betreibers.
+# Betreiber, App oder Karte, ((bis kW, ct/kWh), …), gültig ab, gültig bis. Deutschland, ohne Grundgebühr. Meist die App des Betreibers,
+# bei IONITY, JET, Vattenfall und EDEKA ist die Karte von MAINGAU günstiger.
 CATALOG = (
     ("EnBW", "EnBW mobility+ S", ((999, 54),), "", ""),
     ("EWE Go HOCHTIEF", "EWE-Go-App", ((999, 62),), "", ""),
@@ -24,7 +25,11 @@ CATALOG = (
     ("Aral pulse", "Aral pulse Klassik", ((22, 44), (50, 49), (999, 59)), "2027-01-01", ""),
     ("Allego", "Allego Smart", ((999, 59),), "", ""),
     ("Fastned", "ohne Vertrag", ((999, 69),), "", ""),
-    ("IONITY", "ohne Vertrag", ((999, 72),), "", ""),
+    ("IONITY", "MAINGAU Autostrom", ((22, 52), (999, 59)), "", "2027-01-14"),
+    ("IONITY", "MAINGAU Autostrom", ((22, 52), (999, 62)), "2027-01-15", ""),
+    ("JET", "MAINGAU Autostrom", ((22, 52), (999, 62)), "", ""),
+    ("Vattenfall", "MAINGAU Autostrom", ((22, 52), (999, 62)), "", ""),
+    ("EDEKA", "MAINGAU Autostrom", ((22, 52), (999, 62)), "", ""),
 )
 TYPICAL_KWH, TYPICAL_MIN = 25.0, 30.0
 LEAST = 0.05  # € je kWh, darunter ist es ein Platzhalter
