@@ -21,12 +21,13 @@ from .fuel import Fuel
 from .guard import Guard
 from .journal import Journal
 from .opendata import OpenData
-from .planner import Planner, PlanError
+from .planner import Planner, PlanError, gmaps
 from .providers import Http, Providers
 from .pulse import Pulse
 from .release import Release
 from .store import Store
-from .trip import QUIT_ACTION, SOC_ACTION, SWAP_ACTION, Trip
+from .sense import goals
+from .trip import QUIT_ACTION, SOC_ACTION, SWAP_ACTION, TRY_ACTION, Trip
 from .watch import Watch
 
 LOG = logging.getLogger(__name__)
@@ -49,6 +50,7 @@ class Hub:
         self.chargers = Chargers(store, self.providers, self.car, self.planner, self.bridge)
         self.journal = Journal(store, self.car, self.bridge, self.providers)
         self.agenda = Agenda(store, self.bridge, self.providers, self.car, self.planner, self.chargers, self.trip)
+        self.trip.goals = lambda now: goals(store, self.car, self.agenda, now)
         self.guard = Guard(store, self.bridge, self.trip)
         self.release = Release(hass, self.providers.http)
         self._busy = asyncio.Lock()
@@ -71,7 +73,9 @@ class Hub:
         elif action == SWAP_ACTION:
             self.hass.async_create_task(self._told(None, swap=True), "ioniq_app Route wechseln")
         elif action == QUIT_ACTION and self.trip.active:
-            self.hass.async_create_task(self.trip.stop("Nicht begleitet"), "ioniq_app Fahrt beenden")
+            self.hass.async_create_task(self.trip.leave(), "ioniq_app Fahrt beenden")
+        elif action == TRY_ACTION:
+            self.hass.async_create_task(self.trip.rehearsed(), "ioniq_app Probe")
         elif self.agenda.answer(action):
             self.side(self.agenda, "Termine")
 
@@ -157,19 +161,19 @@ class Hub:
         n = self.store.settings["notify"]
         sent = self.store.get("alerts", {})
         old = dict(sent)
-        if n["charged"] and before and before.get("charging") and now["charging"] is False and not self.trip.active:
+        if n["charged"] and before and before.get("charging") and now["charging"] is False and not self.trip.busy:
             limit = now["limit_ac"] or 0
             if now["plugged"] is not False or now["soc"] >= limit - 1:
                 rest = self.car.consumption()["range_mixed"]
                 await self.trip.push("Ioniq geladen", f"{now['soc']:.0f} %, reicht für rund {rest} km.", tag="charged", channel="Ioniq Laden", icon="mdi:battery-check", path="/ioniq-app")
         low = n["low_soc"]
         if low and now["soc"] <= low and not now["charging"] and not now["plugged"]:
-            if not sent.get("low") and not self.trip.active:
+            if not sent.get("low") and not self.trip.busy:
                 sent["low"] = int(time.time())
                 rest = self.car.consumption()["range_mixed"]
                 best = self.chargers.best()
                 tip = f" Beste Säule: {best['name']}, {best['ct']:.0f} ct, {best['km']:.0f} km." if best else ""
-                await self.trip.push("Akku fast leer", f"Noch {now['soc']:.0f} %, rund {rest} km.{tip}", tag="low", channel="Ioniq Laden", icon="mdi:battery-alert-variant-outline", path="/ioniq-app#laden")
+                await self.trip.push("Akku fast leer", f"Noch {now['soc']:.0f} %, rund {rest} km.{tip}", url=gmaps([], best) if best else None, tag="low", channel="Ioniq Laden", icon="mdi:battery-alert-variant-outline", path="/ioniq-app#laden")
         elif now["soc"] > low + 5 or now["charging"]:
             sent.pop("low", None)
         if sent != old:

@@ -21,7 +21,7 @@ import aiohttp
 
 from . import links, opendata
 from .const import VERSION
-from .geo import at, bearing, cumulative, decode, dist, interp, project, simplify
+from .geo import at, bearing, cumulative, decode, dist, interp, project, simplify, stretch
 
 LOG = logging.getLogger("ioniq.providers")
 OSRM = ("https://router.project-osrm.org/route/v1/driving/", "https://routing.openstreetmap.de/routed-car/route/v1/driving/")
@@ -59,6 +59,7 @@ class Route:
     notes: tuple = ()    # Fähre, Vignette
     roads: tuple = ()    # die einzelnen Straßen: (Nummer, von Meter, bis Meter)
     cruise: float = 0.0
+    jams: tuple = ()     # was gerade aufhält: (von Meter, bis Meter, Sekunden, Art)
 
     @property
     def metres(self):
@@ -160,9 +161,9 @@ def read(parse, data, *rest):
 
 # ---------- Route ----------
 
-def _build(points, flow, highway, limit, leg_ends, source, cruise, delay=0, roads=(), notes=()):
+def _build(points, flow, highway, limit, leg_ends, source, cruise, delay=0, roads=(), notes=(), jams=()):
     """Strecke aus Punkten und Tempo je Segment."""
-    raw = Route(points, cumulative(points), [], [], leg_ends, source, delay, highway, flow, limit, road_names([(n, b - a) for n, a, b in roads]), tuple(notes), tuple(roads))
+    raw = Route(points, cumulative(points), [], [], leg_ends, source, delay, highway, flow, limit, road_names([(n, b - a) for n, a, b in roads]), tuple(notes), tuple(roads), jams=tuple(jams))
     return raw.paced(cruise)
 
 
@@ -286,7 +287,8 @@ def _tomtom_route(route, cruise):
             number = ("A" if sum(highway[lo:hi]) * 2 > hi - lo else "B") + number
         roads.append((number, cum[lo], cum[hi]))
     notes = (["Fähre"] if "FERRY" in parts else []) + (["Vignette"] if "TOLL_VIGNETTE" in parts else [])
-    return _build(points, flow, highway, limit, ends, "TomTom", cruise, int(route["summary"].get("trafficDelayInSeconds") or 0), roads, notes)
+    jams = [(cum[lo], cum[hi], float(x.get("delayInSeconds") or 0), str(x.get("simpleCategory") or "")) for lo, hi, x in parts.get("TRAFFIC", ()) if hi > lo]
+    return _build(points, flow, highway, limit, ends, "TomTom", cruise, int(route["summary"].get("trafficDelayInSeconds") or 0), roads, notes, jams)
 
 
 class Providers:
@@ -306,12 +308,14 @@ class Providers:
         """points: Start, Zwischenstopps, Ziel. free=True lässt TomTom aus. depart: Abfahrt später, als Zeitstempel."""
         return (await self.routes(points, cruise, free=free, depart=depart))[0]
 
-    async def routes(self, points, cruise, free=False, depart=None, more=0, avoid=()):
-        """Wie route, dazu bis zu more andere Wege, die schnellste Strecke zuerst. avoid: etwa ("motorways",), das kann nur TomTom."""
+    async def routes(self, points, cruise, free=False, depart=None, more=0, avoid=(), heading=None):
+        """Wie route, dazu bis zu more andere Wege, die schnellste Strecke zuerst. avoid: etwa ("motorways",), das kann nur TomTom.
+
+        heading: Fahrtrichtung am Start in Grad. Auf der Autobahn liegt die Gegenfahrbahn nur ein paar Meter daneben, ohne Richtung beginnt die Strecke sonst dort."""
         more = more if len(points) == 2 else 0
         if self.key and not free:
             try:
-                found = await self._tomtom_routes(points, cruise, depart, more, avoid)
+                found = await self._tomtom_routes(points, cruise, depart, more, avoid, heading)
                 self.notes.pop("tomtom", None)
                 return found
             except ProviderError as e:
@@ -323,22 +327,26 @@ class Providers:
             return []
         path = ";".join(f"{b:.6f},{a:.6f}" for a, b in points)
         error = None
-        for base in OSRM:
+        for k, base in enumerate(OSRM):
+            params = {"overview": "full", "geometries": "polyline6", "annotations": "distance,duration,speed", "steps": "true", "alternatives": str(more) if more else "false"}
+            if heading is not None and not k:  # passt keine Straße dazu, versucht es der zweite Dienst ohne Richtung
+                params["bearings"] = f"{round(heading) % 360},60" + ";" * (len(points) - 1)
             try:
-                data = await self.http.json("GET", base + path, polite=1.1, params={
-                    "overview": "full", "geometries": "polyline6", "annotations": "distance,duration,speed", "steps": "true", "alternatives": str(more) if more else "false"})
+                data = await self.http.json("GET", base + path, polite=1.1, params=params)
                 return read(parse_osrm_all, data, cruise)
             except ProviderError as e:
                 error = e
         raise ProviderError(str(error or "Der Routendienst antwortet nicht"))
 
-    async def _tomtom_routes(self, points, cruise, depart=None, more=0, avoid=()):
+    async def _tomtom_routes(self, points, cruise, depart=None, more=0, avoid=(), heading=None):
         path = ":".join(f"{a:.6f},{b:.6f}" for a, b in points)
         params = [("key", self.key), ("traffic", "true"), ("travelMode", "car"), ("routeType", "fastest"),
                   ("extendedRouteRepresentation", "distance"), ("extendedRouteRepresentation", "travelTime"),
                   ("vehicleMaxSpeed", str(max(130, int(cruise) + 10)))]
         if depart:
             params.append(("departAt", _utc(depart)))
+        if heading is not None:
+            params.append(("vehicleHeading", str(round(heading) % 360)))
         params += [("avoid", x) for x in avoid]
         url = f"{TOMTOM}/routing/1/calculateRoute/{path}/json"
         if self.rich:
@@ -352,6 +360,25 @@ class Providers:
         found = read(parse_tomtom_all, await self.http.json("GET", url, params=params), cruise)
         self.rich = False  # ohne Zusatzangaben geht es: also künftig ohne Tempolimits und andere Wege. Liegt es am Ziel, kommt es nicht bis hier
         return found
+
+    async def live(self, points, cruise, after=0):
+        """Die Strecke, auf der das Auto gerade fährt, mit dem Verkehr von jetzt, dazu eine bessere, wenn TomTom eine kennt: (Route, Route oder None).
+
+        points liegen so dicht, dass TomTom genau diese Straßen trifft. after: So viele Meter bleibt die bessere noch auf der alten, damit vor dem Abbiegen Zeit ist.
+        None: kein TomTom oder keine brauchbare Antwort."""
+        if not self.key or len(points) < 2:
+            return None
+        ends = ":".join(f"{a:.6f},{b:.6f}" for a, b in (points[0], points[-1]))
+        params = [("key", self.key), ("traffic", "true"), ("travelMode", "car"), ("routeType", "fastest"), ("extendedRouteRepresentation", "distance"), ("extendedRouteRepresentation", "travelTime"),
+                  ("vehicleMaxSpeed", str(max(130, int(cruise) + 10))), ("maxAlternatives", "1"), ("alternativeType", "betterRoute"), ("minDeviationDistance", str(int(after)))]
+        params += [("sectionType", k) for k in (*SECTIONS, "traffic")]
+        body = {"supportingPoints": [{"latitude": round(a, 6), "longitude": round(b, 6)} for a, b in points]}
+        try:
+            found = read(parse_tomtom_all, await self.http.json("POST", f"{TOMTOM}/routing/1/calculateRoute/{ends}/json", params=params, json=body, timeout=15), cruise)
+        except ProviderError as e:
+            LOG.info("Verkehr auf der Strecke: %s", e)
+            return None
+        return found[0], found[1] if len(found) > 1 else None
 
     async def travel(self, points, cruise, departs):
         """Fahrzeit und Stau zu verschiedenen Abfahrten: [(Sekunden, Sekunden Stau) oder None]. Ohne TomTom leer."""
@@ -781,7 +808,15 @@ class Providers:
                         return f"{s['name']}: {got['free']} von {got['total']} frei"
                 raise ProviderError("nicht freigeschaltet, der Planer rechnet ohne Belegung")
 
+            async def tt_live():
+                r = state.get("t") or state["r"]
+                got = await self.live(stretch(r.points, r.cum, 0.0, r.metres), 120, 500)
+                if not got:
+                    raise ProviderError("nicht zu haben, unterwegs zählt dann nur der Verkehr zwischen den Halten")
+                return f"{got[0].secs[-1] / 60:.0f} min auf derselben Strecke" + (f", {(got[0].secs[-1] - got[1].secs[-1]) / 60:.0f} min schneller über {got[1].via or 'einen anderen Weg'}" if got[1] else "")
+
             await step("TomTom Route mit Verkehr", tt_route)
+            await step("TomTom bessere Strecke unterwegs", tt_live)
             await step("TomTom Ladesäulen", tt_stations)
             await step("TomTom Belegung", tt_avail)
         return result

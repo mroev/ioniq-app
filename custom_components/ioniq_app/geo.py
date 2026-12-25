@@ -1,7 +1,7 @@
 """Geometrie auf Routenlinien. Punkte sind immer (lat, lon)."""
 
 import math
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 
 R = 6371008.8
 
@@ -99,6 +99,21 @@ def at(points, cum, s):
     t = 0 if span == 0 else (s - cum[i - 1]) / span
     a, b = points[i - 1], points[i]
     return (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+
+
+def stretch(points, cum, a, b, gap=400):
+    """Die Linie von Meter a bis Meter b, mit einem Punkt mindestens alle gap Meter."""
+    marks, out = [a, *cum[bisect_right(cum, a):bisect_left(cum, b)], b], []
+    for x, y in zip(marks, marks[1:]):
+        n = max(1, math.ceil((y - x) / gap))
+        out += [at(points, cum, x + (y - x) * k / n) for k in range(n)]
+    return out + [at(points, cum, b)]
+
+
+def course(points, cum, s, reach=80):
+    """Fahrtrichtung auf der Linie bei Meter s."""
+    s = min(s, cum[-1] - reach)
+    return bearing(at(points, cum, s), at(points, cum, s + reach))
 
 
 def interp(xs, ys, x):

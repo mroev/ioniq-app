@@ -318,7 +318,7 @@ class Agenda:
         moving, old = self._moving(now), self.store.get("agenda_sent", {})
         sent = {k: v for k, v in old.items() if now - v < 3 * 86400}
         due = [r for r in self.rows if r["start"] > now and r["id"] not in sent and r["leave"] - self.s["lead_min"] * 60 <= now]
-        if self.s["leave"] and due and not self.trip.active:
+        if self.s["leave"] and due and not self.trip.busy:
             row = due[0]
             here = self.chargers.here()
             if now - row["leave"] > LATE_S or here and dist((here["lat"], here["lon"]), (row["lat"], row["lon"])) < NEAR_M:

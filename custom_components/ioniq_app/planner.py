@@ -78,6 +78,8 @@ class Wish:
     cruise: float = 120
     weather: object = None
     pause: tuple = ()    # was es am Ladestopp geben soll: "wc", "food", "shop"
+    heading: float = None  # Fahrtrichtung am Start, wenn das Auto schon rollt
+    lead: float = 0.0    # so viele Meter hinter dem Start kommt keine Säule infrage: Bis der Fahrer es gelesen hat, ist er daran vorbei
 
     @property
     def points(self):
@@ -227,14 +229,14 @@ class Planner:
     def vehicle(self, extra=1.0, load=""):
         return energy.Vehicle.from_settings(self.store.settings["car"], self.factor() * extra, load)
 
-    def wish(self, start, dest, soc, *, via=(), arrival_soc=None, exclude=(), pin=(), extra=1.0, weather=None, now=None, only=(), strategy=None, cruise=None, load="", avoid=(), pause=()):
+    def wish(self, start, dest, soc, *, via=(), arrival_soc=None, exclude=(), pin=(), extra=1.0, weather=None, now=None, only=(), strategy=None, cruise=None, load="", avoid=(), pause=(), heading=None, lead=0.0):
         """Angaben prüfen und mit den Einstellungen auffüllen."""
         p = self.store.settings["plan"]
         if not 1 <= soc <= 100:
             raise PlanError("Der Akkustand fehlt")
         w = Wish(start, dest, clean(via), float(soc), p["arrival_soc"] if arrival_soc is None else max(3, min(90, arrival_soc)), time.time() if now is None else now,
                  strategy if strategy in WEIGHT else p["strategy"], {x.split("@")[0] for x in exclude}, set(pin), tuple(only), extra, load if load in energy.LOADS else "", tuple(x for x in avoid if x in AVOID),
-                 max(80, min(170, cruise or p["cruise_kmh"])), weather, tuple(x for x in WISHES if x in pause))
+                 max(80, min(170, cruise or p["cruise_kmh"])), weather, tuple(x for x in WISHES if x in pause), heading, lead)
         for a, b in zip(w.points, w.points[1:]):
             if dist(a, b) < 150:
                 raise PlanError("Start und Ziel liegen am selben Ort")
@@ -280,9 +282,9 @@ class Planner:
         step("Strecke und Verkehr werden geholt")
         later = wish.now if wish.now > time.time() + 900 else None
         try:
-            routes = await self.providers.routes(wish.points, wish.cruise, depart=later, more=2 if (variants or ways) and not wish.via else 0, avoid=wish.avoid)
+            routes = await self.providers.routes(wish.points, wish.cruise, depart=later, more=2 if (variants or ways) and not wish.via else 0, avoid=wish.avoid, heading=wish.heading)
             if not routes:  # ohne TomTom geht das nicht
-                routes, spurned = await self.providers.routes(wish.points, wish.cruise, depart=later), [AVOID[x] for x in wish.avoid]
+                routes, spurned = await self.providers.routes(wish.points, wish.cruise, depart=later, heading=wish.heading), [AVOID[x] for x in wish.avoid]
         except ProviderError as e:
             raise PlanError(str(e)) from None
         first = routes[0]
@@ -590,7 +592,7 @@ class Planner:
         for n in out:
             low = (n["name"] + " " + n.get("title", "")).lower()
             base = job.base(n["kw"])
-            never = ("raus" if n["id"] in job.wish.exclude else "ausgeschlossen" if any(x in low for x in avoid) else "Gegenrichtung" if n["across"] else "",
+            never = ("raus" if n["id"] in job.wish.exclude else "zu nah" if n["s"] < job.wish.lead else "ausgeschlossen" if any(x in low for x in avoid) else "Gegenrichtung" if n["across"] else "",
                      "zu langsam" if n["kw"] < floor_kw else "Filter" if only and n["name"].lower() not in only else "")
             n |= {"times": n["times"] if n.get("times") else hours.from_osm(n.get("hours")), "base": base, "mins": base[76] - base[15], "pinned": n["key"] in job.wish.pin, "liked": any(x in low for x in prefer), "never": never, "shut": shut}
             n |= self._moment(job, n, job.clock(n["s"], n["leg"]))
@@ -787,7 +789,8 @@ class Planner:
             spot = lambda n: (n["spot"]["lat"], n["spot"]["lon"]) if n.get("halt") else (n["lat"], n["lon"])
             wish = job.wish
             try:
-                job.routes[ids] = (await self.providers.routes([wish.points[0], *(spot(n) for n in halts), wish.points[-1]], wish.cruise, depart=job.later, avoid=wish.avoid) or await self.providers.routes([wish.points[0], *(spot(n) for n in halts), wish.points[-1]], wish.cruise, depart=job.later))[0]
+                points, how = [wish.points[0], *(spot(n) for n in halts), wish.points[-1]], {"depart": job.later, "heading": wish.heading}
+                job.routes[ids] = (await self.providers.routes(points, wish.cruise, avoid=wish.avoid, **how) or await self.providers.routes(points, wish.cruise, **how))[0]
             except ProviderError as e:
                 raise PlanError(str(e)) from None
         return job.routes[ids]
@@ -1010,12 +1013,13 @@ class Planner:
         # Zur Navigation: bis zum ersten Zwischenziel. Auf einem anderen Weg als dem üblichen lenkt ein Punkt darauf Google dorthin
         until = halts[0]["s"] if halts else route.metres
         way = [(s["s"], s) for s in stops if s["s"] <= until]
-        if job.shape and not any(job.aside(s) > 2000 for s in stops):
-            way.append((job.shape["s"], job.shape))
+        steer = job.shape if job.shape and not any(job.aside(s) > 2000 for s in stops) else None
+        if steer:
+            way.append((steer["s"], steer))
         way = [x for _, x in sorted(way, key=lambda x: x[0])]
         up = sum(max(0.0, b - a) for a, b in zip(job.around.heights, job.around.heights[1:]))
         plan = {
-            "id": secrets.token_urlsafe(9), "ts": int(wish.now), "from": wish.start, "to": wish.dest, "soc": round(wish.soc, 1), "arrival_target": wish.arrival, "arrival_asked": job.asked or wish.arrival,
+            "id": secrets.token_urlsafe(9), "ts": int(wish.now), "tight": bool(fit.relaxed), "from": wish.start, "to": wish.dest, "soc": round(wish.soc, 1), "arrival_target": wish.arrival, "arrival_asked": job.asked or wish.arrival,
             "arrival_soc": level, "low": legs[-1]["low"], "km": km, "drive_min": drive, "charge_min": charge_min, "total_min": drive + charge_min, "stay_min": sum(h["stay"] for h in halts), "eta": clock,
             "kwh": kwh[-1], "per100": kwh[-1] / km * 100, "cost": cost, "cost_exact": exact, "legs": legs, "stops": stops, "halts": halts, "events": events,
             "weather": {"temp": round(sky.temp, 1), "wind": round(sky.wind * 3.6), "rain": sky.rain, "known": sky.known, "span": [round(min(w.temp for w in job.around.skies)), round(max(w.temp for w in job.around.skies))]},
@@ -1024,7 +1028,7 @@ class Planner:
             "warnings": warnings + ([f"Bei {words(maybe)} hat der Laden dann zu, die Säule ist evtl. aus"] if maybe else []) + list(self.providers.notes.values()),
             "road": job.road if job.kind else route.via or job.road, "extras": list(job.route.notes), "kind": job.kind, "cruise": route.cruise or job.route.cruise or wish.cruise,
             "wish": {"via": wish.via, "load": wish.load, "cruise": wish.cruise if job.kind != "slow" else job.route.cruise, "avoid": ["motorways"] if job.kind == "land" else list(wish.avoid), "pause": list(wish.pause)},
-            "gmaps": gmaps(way, halts[0] if halts else wish.dest, "highways" if job.kind == "land" or "motorways" in wish.avoid else ""), "line": encode(simplify(route.points, 30)), "trace": trace,
+            "steer": steer, "gmaps": gmaps(way, halts[0] if halts else wish.dest, "highways" if job.kind == "land" or "motorways" in wish.avoid else ""), "line": encode(simplify(route.points, 30)), "trace": trace,
         }
         plan["_track"] = self._track(route, kwh, job.veh)
         return plan
@@ -1046,7 +1050,7 @@ class Planner:
             pick.append(len(route.points) - 1)
         return {"pts": [[round(route.points[i][0], 6), round(route.points[i][1], 6)] for i in pick],
                 "cum": [round(route.cum[i], 1) for i in pick], "kwh": [round(kwh[i], 4) for i in pick],
-                "secs": [round(route.secs[i], 1) for i in pick], "cap": veh.cap}
+                "secs": [round(route.secs[i], 1) for i in pick], "cap": veh.cap, "roads": [[n, round(a), round(b)] for n, a, b in route.roads if n]}
 
     @staticmethod
     def _short(n):

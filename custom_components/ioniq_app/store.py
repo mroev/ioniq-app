@@ -51,6 +51,8 @@ DEFAULTS = {
         "precondition": True,
         "reroute": True,
         "sense": True,
+        "guess": True,
+        "gain_min": 5,
         "auto_navigate": False,
         "high_accuracy": True,
         "stale_hours": 36,
@@ -176,7 +178,7 @@ LIMITS = {
     ("leasing", "months"): (1, 84), ("leasing", "km_per_year"): (1000, 80000), ("leasing", "start_km"): (0, 500000),
     ("leasing", "over_ct"): (0, 100), ("leasing", "under_ct"): (0, 100), ("leasing", "tolerance_km"): (0, 20000),
     ("leasing", "under_max_km"): (0, 100000),
-    ("notify", "low_soc"): (0, 60), ("notify", "stale_hours"): (0, 240),
+    ("notify", "low_soc"): (0, 60), ("notify", "gain_min"): (3, 30), ("notify", "stale_hours"): (0, 240),
     ("fuel", "radius_km"): (1, 25), ("agenda", "lead_min"): (0, 60), ("agenda", "buffer_min"): (0, 60),
 }
 

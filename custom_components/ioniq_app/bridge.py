@@ -15,7 +15,7 @@ from homeassistant.util import slugify
 LOG = logging.getLogger(__name__)
 # Werte, die die Companion App über Android Auto direkt aus dem Auto liest
 CAR_DOMAINS = ("pleos_vehicle_data", "kia_uvo")
-AUTO_KEYS = ("car_battery", "car_range_remaining", "car_odometer", "car_charging_status", "car_speed")
+AUTO_KEYS = ("car_battery", "car_range_remaining", "car_odometer", "car_charging_status", "car_speed", "android_auto")
 
 
 class BridgeError(Exception):

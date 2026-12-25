@@ -8,7 +8,7 @@ Privates Projekt, steht in keiner Verbindung zu Hyundai.
 
 - **Auto:** Akku, Reichweite nach eigenem Verbrauch, Türen, Reifendruck, Kilometerstand, beim Öffnen frisch abgefragt
 - **Route:** Ladestopps nach Akkustand, Tempo, Wetter und Höhe je Abschnitt, Ladekurve und dem echten Preis zur Ankunftszeit. Mit Zwischenzielen, Rückfahrt, Wunschankunft, anderen Wegen und Pausen mit WC, Essen oder Einkauf, Übergabe an Google Maps
-- **Fahrt:** rechnet den Akku mit, achtet auf Verkehr, Verbrauch und freie Plätze, sucht unterwegs weiter nach etwas Besserem und schickt eine Mitteilung
+- **Fahrt:** rechnet den Akku mit, achtet auf Verkehr, Verbrauch und freie Plätze, sucht unterwegs weiter nach etwas Besserem und schickt eine Mitteilung aufs Handy und in Android Auto. Auf bekannten Wegen auch ganz ohne Planung
 - **Laden:** Säulen in der Nähe auf Karte und Liste mit Preis, freien Plätzen, Öffnungszeit und den Kosten bis zum Ladeziel, auf Wunsch nur mit WC, Essen oder Einkauf in Laufweite, dazu das Protokoll mit Energie und Kosten je Ladung
 - **Termine:** liest Termine mit Ort aus den Kalendern von Home Assistant und rechnet mit Verkehr, Wetter und Akku aus, wann es losgeht, ob ein Ladestopp nötig ist und ob der Akku für den Tag reicht
 - **Fahrten:** Fahrtenbuch aus Kilometerstand, Akku und Standort, mit Verbrauch und Kosten je Fahrt, Woche und Monat
@@ -30,11 +30,23 @@ Die Suche geht jede sinnvolle Folge von Säulen und Ladezielen durch und rechnet
 Die Begleitung beginnt mit „Losfahren“ oder von selbst, sobald das Handy oder das Auto einer Planung der letzten Stunden folgt. Biegt die Fahrt bald wieder ab, endet sie still. Alle paar Minuten prüft die App Position, Akku, Verkehr und Belegung. Eine Mitteilung kommt,
 
 - wenn der Akku nicht mehr reicht, die nächste Säule voll oder gestört ist oder die Fahrt die Strecke verlässt. Dann ist der neue Plan schon fertig
-- wenn eine andere Säule oder ein anderer Weg klar besser ist. „Übernehmen“ wechselt, sonst bleibt alles, wie es ist. Verglichen wird mit der Ankunft und den Kosten, die gerade angezeigt werden
+- wenn ein anderer Weg oder eine andere Säule klar besser ist oder die Strecke gesperrt ist, siehe unten
 - wenn der Verkehr mindestens zehn Minuten kostet, wenn es Zeit zum Vorheizen ist und wenn genug geladen ist
 - wenn vom Auto lange kein Akkustand kam. Die Antwort lässt sich direkt in die Mitteilung schreiben
 
 Navigieren tut weiter Google Maps.
+
+### Bessere Route
+
+Alle fünf Minuten fragt die App TomTom, wie lange der Rest auf genau den geplanten Straßen gerade dauert und ob es ab der nächsten Abzweigung schneller geht. Bei neuem Stau oder einer Sperrung sofort, sonst alle zwölf Minuten plant sie den Rest der Fahrt still noch einmal, mit dem Akkustand von jetzt und allen Ladestopps. Bringt das mindestens fünf Minuten (einstellbar) oder das gleiche an Geld, kommt eine Mitteilung wie „Bessere Route: 12 min schneller. Über B70 statt A31. Stau auf der A31, 18 min. Ankunft 17:45 Uhr mit 22 %“.
+
+„Übernehmen“ wechselt, auch vom Bildschirm im Auto aus. Mit „Neue Route selbst öffnen“ startet danach Google Maps, Android fragt dafür einmal nach der Erlaubnis, über anderen Apps zu erscheinen. Wer nichts tut, behält seine Route. Derselbe Vorschlag kommt nur wieder, wenn er deutlich mehr bringt. Unter „Mehr“ → „Mitteilungen“ schickt „Probe senden“ ein Beispiel.
+
+Ohne TomTom-Schlüssel fehlt der Verkehr, dann vergleicht die App nur Säulen und Preise.
+
+### Ohne Planung
+
+Passt der Weg zum nächsten Termin mit Ort, nach Hause oder zu einem Ort, an dem das Auto laut Fahrtenbuch öfter steht, rechnet die App still mit. Dann meldet sie sich nur, wenn der Akku nicht reicht oder ein anderer Weg klar besser ist. Dass wirklich das Auto fährt, erkennt sie an Android Auto, am Standort des Autos oder daran, dass die Fahrt dort beginnt, wo es stand. „Nicht begleiten“ gilt für dieses Ziel zwölf Stunden lang.
 
 ## Autodaten
 
@@ -130,6 +142,7 @@ Ohne Schlüssel nutzt die App außerdem OSRM, OpenStreetMap (Overpass, Photon) u
 
 - `Laden am günstigsten`: niedrigster Preis eines offenen Schnellladers im Umkreis von 15 km, mit Betreiber, Adresse und Entfernung
 - `Schnelllader offen`: Anzahl, im Attribut `stations` die Liste für Karte und Dashboards
+- `Bessere Route`: der offene Vorschlag während der Fahrt, dazu Grund, Minuten, Euro und Ankunft
 - `Losfahren`: Abfahrtszeit zum nächsten Termin, dazu Titel, Ort, Dauer, Stau und Akku bei Ankunft
 - `Laden nötig`: an, wenn der Akku für die Termine von heute und morgen nicht reicht, mit dem nötigen Ladestand
 - `Gefahren heute`, `Gefahren in der Woche`, `Gefahren im Monat`: aus dem Kilometerstand

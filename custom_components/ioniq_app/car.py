@@ -308,6 +308,11 @@ class CarService:
             return None
         return a["latitude"], a["longitude"], stamp(s.get("last_updated")) or 0, a.get("gps_accuracy") or 50
 
+    def linked(self):
+        """Hängt das gewählte Handy gerade an Android Auto?"""
+        s = self.bridge.get(((self.phone() or {}).get("auto") or {}).get("android_auto"))
+        return bool(s) and s["state"] == "on"
+
     def reported(self, entity_id):
         """Letzte Meldung eines Handys, auch wenn sich der Ort nicht geändert hat."""
         return stamp((self.bridge.get(entity_id) or {}).get("last_reported"))

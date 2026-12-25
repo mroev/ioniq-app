@@ -1,11 +1,10 @@
 """Überwachung der laufenden Fahrt: Akkustand mitrechnen, bei Abweichung neu planen, Mitteilungen schicken.
 
 Der Akkustand vom Auto kommt nur alle paar Minuten oder gar nicht. Dazwischen rechnet die App mit dem
-Verbrauchsprofil der Route und gleicht es mit jedem echten Wert ab.
+Verbrauchsprofil der Route und gleicht es mit jedem echten Wert ab. Nach besseren Wegen schaut scout.py, Fahrten erkennt sense.py.
 """
 
 import asyncio
-import json
 import logging
 import math
 import re
@@ -13,9 +12,11 @@ import time
 from bisect import bisect_left
 
 from . import energy
-from .geo import dist, interp, project
+from .geo import bearing, dist, interp, project
 from .bridge import BridgeError
-from .planner import BOTHER, WEIGHT, PlanError, gmaps, hm
+from .planner import PlanError, gmaps
+from .scout import SWAP_ACTION, Scout, clamp, trouble  # noqa: F401 - der Hub holt die Knöpfe von hier
+from .sense import QUIT_ACTION, SENSE_SURE_M, STILL_S, Sense, toward  # noqa: F401
 
 LOG = logging.getLogger("ioniq.trip")
 OFF_ROUTE_M = 900
@@ -23,33 +24,28 @@ COOLDOWN = 180
 MAX_AGE = 14 * 3600
 SLOW = 0.55  # ab hier lädt eine Säule auffällig langsamer als geplant
 SILENT_KWH = 5.5  # so weit fährt die App ohne echten Akkustand, bevor sie nachfragt: rund 30 km
+WALK_MS = 2.2   # Meter je Sekunde, langsamer ist zu Fuß
+HERE_S = 900    # so lange kurz vor dem Ziel nicht mehr gefahren: angekommen
+SOON_M = 5000   # so weit weg muss eine neue Säule mindestens sein, wenn das Auto schon rollt
 SOC_ACTION = "IONIQ_SOC"
-TRAFFIC_S = 600    # so oft fragt die App, wie lange der Rest der Strecke gerade dauert
-LATER_S = 600      # ab so viel Verspätung meldet sie sich
-LOOK_S = 720       # so oft sucht sie nach einer besseren Säule
-GAIN = 8.0         # so viele Minuten muss ein Wechsel bringen, Geld ist darin umgerechnet
-SWAP_ACTION = "IONIQ_SWAP"
-SENSE_KMH = 45     # schneller fährt kein Rennrad: So erkennt die App, dass eine geplante Fahrt mit dem Auto begonnen hat
-SENSE_M = 5000     # so weit muss sie der Planung schon folgen, die ersten Kilometer sind für viele Ziele dieselben
-SENSE_BEFORE, SENSE_AFTER = 45 * 60, 3 * 3600  # Losfahren vor und nach der geplanten Abfahrt
-SENSE_SURE_M = 25_000  # biegt sie vorher ab, war es wohl eine andere Fahrt
-QUIT_ACTION = "IONIQ_QUIT"
+TRY_ACTION = "IONIQ_TRY"
+MAPS = "com.google.android.apps.maps"
 
 
-def clamp(x, lo, hi):
-    return max(lo, min(hi, x))
-
-
-class Trip:
+class Trip(Scout, Sense):
     def __init__(self, store, planner, providers, car, bridge, clock=time.time):
         self.store, self.planner, self.providers, self.car, self.bridge, self.clock = store, planner, providers, car, bridge, clock
         self.t = store.get("trip")
-        self._seen = None  # letzte Position, solange keine Fahrt läuft
         self._lock = asyncio.Lock()
 
     @property
     def active(self):
         return bool(self.t)
+
+    @property
+    def busy(self):
+        """Begleitet die App gerade eine Fahrt, von der der Fahrer weiß? Eine nur still erkannte zählt nicht."""
+        return bool(self.t) and not self.t.get("quiet")
 
     def save(self):
         if self.t:
@@ -59,24 +55,35 @@ class Trip:
 
     # ---------- Start und Ende ----------
 
-    async def start(self, plan):
+    async def start(self, plan, why=None):
+        """why: Der Fahrer hat nichts geplant, die App hat das Ziel erkannt. Dann läuft sie still mit."""
         now = self.clock()
-        self.store.put("sensed", [*self.store.get("sensed", []), plan["id"]][-40:])  # dieselbe Planung beginnt nicht von selbst noch einmal
+        made = self.store.one("SELECT ts FROM plans WHERE id=?", (plan["id"],))
+        same = [r["id"] for r in self.store.rows("SELECT id FROM plans WHERE ts=? AND id NOT LIKE 'voll:%'", (made["ts"],))] if made else [plan["id"]]
+        self.store.put("sensed", [*self.store.get("sensed", []), *same][-60:])  # dieselbe Planung mit allen Vorschlägen beginnt nicht von selbst noch einmal
         self.t = {
             "plan": plan, "dest": plan["to"], "started": now, "status": "drive", "leg": 0, "s": 0.0, "pos": None,
             # m0: neutrale Modell-Energie bis zum Beginn des aktuellen Plans, log: [Zeit, Modell-Energie]
             "m0": 0.0, "log": [[now, 0.0]], "soc": {"v": plan["soc"], "ts": now, "m": 0.0, "src": "start"}, "anchor": {"v": plan["soc"], "m": 0.0},
             "f0": plan["factor"], "factor": plan["factor"], "acc": [0.0, 0.0], "total": [0.0, 0.0], "km0": 0.0,
             "seen": 0.0, "off": 0, "near": 0, "charge": None, "last_plan": now, "floor": None, "sent": {}, "events": [], "exclude": [], "skip_hits": 0,
-            "fix": [plan["from"]["lat"], plan["from"]["lon"]], "halt": 0, "stay": None,
+            "fix": [plan["from"]["lat"], plan["from"]["lon"]], "halt": 0, "stay": None, "still": [plan["from"]["lat"], plan["from"]["lon"], now, now],
         }
-        self.event("start", f"Los nach {plan['to'].get('name', 'Ziel')}")
+        if why:
+            self.t |= {"auto": True, "quiet": True, "why": why, "due": plan["eta"] + max(600, 0.2 * plan["total_min"] * 60)}
+        self.event("start", f"Unterwegs {toward(plan['to'].get('name'))}, erkannt: {why}" if why else f"Los {toward(plan['to'].get('name'))}")
         self.save()
-        n = self.store.settings["notify"]
-        if n["high_accuracy"]:
-            await self.command("command_high_accuracy_mode", {"command": "turn_on"})
-            await self.command("command_high_accuracy_mode", {"command": "high_accuracy_set_update_interval", "high_accuracy_update_interval": 20})
+        if not why:
+            await self._precise(True)
         return self.view()
+
+    async def _precise(self, on):
+        """Genauer Standort alle 20 Sekunden, solange die App begleitet. Das kostet Handyakku, deshalb nicht beim stillen Mitdenken."""
+        if not self.store.settings["notify"]["high_accuracy"]:
+            return
+        await self.command("command_high_accuracy_mode", {"command": "turn_on" if on else "turn_off"})
+        if on:
+            await self.command("command_high_accuracy_mode", {"command": "high_accuracy_set_update_interval", "high_accuracy_update_interval": 20})
 
     async def stop(self, text="Fahrt beendet", arrived=False):
         if not self.t:
@@ -87,10 +94,10 @@ class Trip:
             km = max(1.0, (t["km0"] + t["s"]) / 1000) * min(1.0, model / max(model, self.model(t["s"])))
             self.car.add_drive(t["started"], self.clock(), km, real, model, t["plan"]["weather"]["temp"], t["dest"].get("name") or "Ziel")
         self.store.put("last_trip", {"dest": t["dest"], "ended": self.clock(), "text": text, "arrived": arrived, "events": t["events"][-12:]})
-        self.t = None
+        self.t, self._trail, self._again = None, (), self.clock() + 300
         self.save()
-        if self.store.settings["notify"]["high_accuracy"]:
-            await self.command("command_high_accuracy_mode", {"command": "turn_off"})
+        if not t.get("quiet"):
+            await self._precise(False)
 
     def event(self, kind, text):
         self.t["events"] = (self.t["events"] + [{"ts": self.clock(), "kind": kind, "text": text}])[-40:]
@@ -171,8 +178,8 @@ class Trip:
         ts = min(ts or self.clock(), self.clock() + 5)
         if acc and acc > 400:
             return self.view()
-        old = self.t["pos"]
-        if old and ts <= old["ts"]:
+        old, seen = self.t["pos"], self._whereabouts()
+        if old and ts <= old["ts"] or src == "app" and seen and ts - seen[0] < 240 and dist(seen[1:3], (lat, lon)) > 5000:  # jemand schaut zu Hause am Rechner zu
             return self.view()
         self.t["pos"] = {"lat": lat, "lon": lon, "ts": ts, "acc": acc, "src": src}
         async with self._lock:
@@ -198,15 +205,27 @@ class Trip:
 
     async def tick(self):
         """Regelmäßig aufrufen: Handy- und Autoposition holen, Akkustand abgleichen, prüfen."""
-        if not self.t:
-            await self._sense()
-            return
+        if not self.busy:
+            old = self.t
+            try:
+                await self._sense()  # auch beim stillen Mitdenken: Eine Planung, der die Fahrt folgt, geht vor
+            except Exception:  # noqa: BLE001
+                LOG.exception("Fahrt erkennen fehlgeschlagen")
+            if not self.t or self.t is not old:
+                return
         now = self.clock()
         t = self.t
         stays = sum(h["stay"] for h in t["plan"].get("halts", [])) * 60
         parked = t["status"] == "stay" and now < t["stay"]["until"] + 12 * 3600
         if not parked and (now - t["started"] > MAX_AGE + stays or t["pos"] and now - t["pos"]["ts"] > 3 * 3600):
             await self.stop("Fahrt beendet, seit Stunden keine Position")
+            return
+        rest = now - t["still"][2] if t["status"] == "drive" and t.get("still") else 0
+        if rest > HERE_S and self.end - t["s"] < 4000:  # geparkt und zu Fuß weiter, der Parkplatz liegt oft etwas neben dem Ziel
+            await self.stop("Angekommen", arrived=True)
+            return
+        if t.get("why") and rest > STILL_S and not (t.get("jam") or {}).get("cause"):
+            await self.stop("Fahrt beendet")
             return
         best, c = self._whereabouts(), self.car.state or {}
         async with self._lock:
@@ -217,156 +236,11 @@ class Trip:
                 self._reading(c["soc"], c["soc_ts"], "Auto")
             if self.t:
                 await self._judge()
-        await self._traffic()
-        await self._lookout()
-        self.save()
-
-    async def _traffic(self):
-        """Verkehrslage auf dem Rest der Strecke. Daran hängen nur die Uhrzeiten, Umwege fährt Google Maps."""
-        t, now = self.t, self.clock()
-        if not t or t["status"] != "drive" or not t["pos"] or now - t["pos"]["ts"] > 300:
-            return
-        jam, left = t.get("jam") or {}, self.secs(self.end) - self.secs(t["s"])
-        if left < 900 or now - jam.get("ts", t["started"]) < TRAFFIC_S:
-            return
-        t["jam"] = jam | {"ts": now}
-        ahead = sorted([*t["plan"]["stops"][t["leg"]:], *self.halts], key=lambda x: x["s"])
-        spots = [(x["lat"], x["lon"]) for x in (t["pos"], *ahead, t["dest"])]
-        got = await self.providers.travel(spots, t["plan"].get("cruise") or 120, [now])
-        if not got or not got[0] or self.t is not t:
-            return
-        before = jam.get("told") or self.view()["eta"]
-        t["jam"] = {"ts": now, "pace": round(clamp(got[0][0] / left, 0.7, 4.0), 3), "told": before}
-        eta = self.view()["eta"]
-        if eta - before > LATER_S:
-            t["jam"]["told"] = eta
-            self.event("late", f"Verkehr: Ankunft {hm(eta)} statt {hm(before)} Uhr")
-            if self.store.settings["notify"]["reroute"]:
-                await self.push("Ankunft später", f"Der Verkehr kostet Zeit, du bist jetzt um {hm(eta)} statt {hm(before)} Uhr da.", tag="late")
-
-    def _rest(self):
-        """Wie die Fahrt ab hier geplant wird: (Start, Akkustand, Angaben)."""
-        t, wish = self.t, self.t["plan"].get("wish") or {}
-        p = t["pos"] or {"lat": self.track["pts"][0][0], "lon": self.track["pts"][0][1]}
-        via = [{k: h[k] for k in ("lat", "lon", "name", "stay")} for h in self.halts if dist((p["lat"], p["lon"]), (h["lat"], h["lon"])) > 160]
-        return {"lat": p["lat"], "lon": p["lon"], "name": "Aktuelle Position"}, max(1.0, self.soc_now()), {
-            "via": via, "arrival_soc": t["plan"].get("arrival_asked", t["plan"]["arrival_target"]), "exclude": t["exclude"], "load": wish.get("load", ""), "cruise": wish.get("cruise"), "avoid": wish.get("avoid") or (), "pause": wish.get("pause") or (),
-            "extra": t["factor"] / self.planner.factor(), "now": self.clock(), "only": t["plan"].get("only") or (), "strategy": t["plan"].get("strategy")}
-
-    def _key(self, stop):
-        """So heißt eine Säule in einem Plan, der hier beginnt: Hinter Zwischenzielen steht die Etappe dabei."""
-        legs = sum(h["s"] < stop["s"] for h in self.halts)
-        return f"{stop['id']}@{legs}" if legs else stop["id"]
-
-    def _shown(self):
-        """Was die Fahrt so, wie sie gerade angezeigt wird, noch kostet: (Minuten, Euro)."""
-        seen, euro = self.view(), 0.0
-        rows = [r for r in seen["ahead"] if r["kind"] == "stop"]
-        for r, s in zip(rows, self.t["plan"]["stops"][self.t["leg"]:]):
-            planned = max(1.0, s["soc1"] - s["soc0"])
-            euro += max(0.0, s["cost"] + (max(0, r["goal"] - r["soc"]) - planned) * s["kwh"] / planned * (s.get("ct") or 0) / 100)
-        return (seen["eta"] - self.clock()) / 60, euro
-
-    async def _lookout(self):
-        """Gibt es inzwischen eine bessere Strecke oder Säule? Die App schlägt sie vor, wechseln tut der Fahrer."""
-        t, now = self.t, self.clock()
-        stop = self.next_stop() if t else None
-        if t and t.get("offer") and (not stop or now - t["offer"]["ts"] > 1200):
-            t["offer"] = None
-        if not stop or t["status"] != "drive" or t["off"] or not t["pos"] or t.get("offer") or now - t.get("looked", t["started"]) < LOOK_S or self.secs(stop["s"]) - self.secs(t["s"]) < 600:
-            return
-        t["looked"] = now
-        here, level, rest = self._rest()
         try:
-            new = await self.planner.plan(here, t["dest"], level, ways=True, **rest)
-            first = new["stops"][0] if new["stops"] else None
-        except PlanError as e:
-            LOG.info("Bessere Säule: %s", e)
-            return
-        if self.t is not t or self.next_stop() is not stop or first and first["id"] == stop["id"] or f"offer{first and first['id']}" in t["sent"]:
-            return
-        # Verglichen wird mit dem, was der Fahrer gerade sieht, sonst stimmt das Versprechen nicht
-        mins, euro = self._shown()
-        took = new["total_min"] + (0 if new["source"]["route"] == "TomTom" else new["drive_min"] * (self.pace - 1))  # nur TomTom kennt den Verkehr schon
-        quick, cheap, fewer = mins - took, euro - new["cost"], len(t["plan"]["stops"]) - t["leg"] - len(new["stops"])
-        if quick + WEIGHT.get(new["strategy"], 3.5) * cheap + BOTHER * fewer < GAIN or quick < 4 and cheap < 1.5 or not self._once(f"offer{first and first['id']}"):
-            return
-        gain = " und ".join(x for x in (f"{quick:.0f} min schneller" if quick >= 3 else "", f"{cheap:.2f} € günstiger".replace(".", ",") if cheap >= 0.5 else "") if x)
-        road = f" über {new['road']}" if new["kind"] == "other" and new["road"] else ""
-        what = f"Laden bei {first['name']} statt {stop['name']}" if first else f"Ohne Laden statt über {stop['name']}"
-        t["offer"] = {"ts": now, "key": first and first["key"], "name": first and first["name"], "old": stop["name"], "road": new["road"] if road else "", "min": round(quick), "eur": round(cheap, 2), "eta": now + took * 60, "soc": round(new["arrival_soc"]), "text": f"{what}{road}: {gain}"}
-        self.event("offer", t["offer"]["text"])
-        if self.store.settings["notify"]["reroute"]:
-            await self.push("Bessere Route gefunden", f"{t['offer']['text']}. Ankunft {hm(t['offer']['eta'])} Uhr mit {new['arrival_soc']:.0f} %.", tag="offer", actions=[(SWAP_ACTION, "Übernehmen")])
-
-    async def swap(self, yes=True, notify=False):
-        """Antwort auf den Vorschlag. notify: Sie kam aus der Mitteilung, dann geht auch die neue Route wieder ans Handy."""
-        offer = (self.t or {}).get("offer")
-        if not offer:
-            return False
-        self.t["offer"] = None
-        if yes:
-            async with self._lock:
-                self.t["last_plan"] = 0
-                await self._replan("Gewechselt", pin=[offer["key"]] if offer["key"] else (), manual=True, ways=bool(offer.get("road")))
-            if notify:
-                if self.store.settings["notify"]["auto_navigate"]:
-                    await self.navigate(self.link())
-                await self.push("Neue Route", self._describe(self.t["plan"]), url=self.link(), tag="offer")
+            await self.survey()
+        except Exception:  # noqa: BLE001 - die Suche nach etwas Besserem darf ausfallen, die Überwachung nicht
+            LOG.exception("Suche nach einer besseren Route fehlgeschlagen")
         self.save()
-        return True
-
-    # ---------- Fahrt von selbst erkennen ----------
-
-    async def _sense(self):
-        """Wer nach dem Planen einfach losfährt, soll trotzdem begleitet werden: Bewegt sich das Handy oder das Auto zügig auf einer geplanten Strecke, beginnt die Fahrt von selbst."""
-        now, spot = self.clock(), self._whereabouts()
-        if not self.store.settings["notify"]["sense"] or not spot or now - spot[0] > 300:
-            return
-        before, self._seen = self._seen, spot
-        if not before or before[4] != spot[4]:
-            return
-        if before[0] == spot[0]:
-            self._seen = before
-            return
-        gone, took = dist(before[1:3], spot[1:3]), spot[0] - before[0]
-        if not 45 <= took <= 900 or gone < 900 or gone / took * 3.6 < SENSE_KMH:
-            return
-        used, opened = self.store.get("sensed", []), self.store.get("picked", "")
-        # Zuerst der Vorschlag, den der Fahrer in Google Maps geöffnet hat, sonst die Empfehlung der neuesten Planung
-        for row in self.store.rows("SELECT id, data FROM plans WHERE id NOT LIKE 'voll:%' ORDER BY id = ? DESC, ts DESC, rowid", (opened,)):
-            plan = json.loads(row["data"])
-            sure = plan["id"] == opened
-            if plan["id"] in used or not -SENSE_BEFORE < now - plan["ts"] < SENSE_AFTER * (2 if sure else 1):
-                continue
-            tr = plan["_track"]
-            (s0, off0, _), (s1, off1, _) = (project(p[1:3], tr["pts"], tr["cum"]) for p in (before, spot))
-            if off0 > 250 or off1 > 250 or not 700 < s1 - s0 < 1.6 * gone + 500 or not (SENSE_M / 2 if sure else SENSE_M) < s1 < 0.6 * tr["cum"][-1]:
-                continue
-            await self.start(plan)
-            self.t["auto"] = True
-            c = self.car.state or {}
-            if c.get("soc") is not None and c.get("soc_ts") and now - c["soc_ts"] < 2400:  # der echte Stand zählt, nicht der von der Planung
-                self.t["soc"] = {"v": c["soc"], "ts": c["soc_ts"], "m": 0.0, "src": "Auto"}
-                self.t["anchor"] = None
-            await self.push(f"Fahrt nach {plan['to'].get('name', 'zum Ziel')}", f"Ich habe erkannt, dass du unterwegs bist, und melde mich bei Stau, knappem Akku oder einer besseren Route. {self._describe(plan)}", tag="sense", url=plan["gmaps"], actions=[(QUIT_ACTION, "Nicht begleiten")])
-            return
-
-    def _whereabouts(self):
-        """Neueste Position von Handy oder Auto: (Zeit, lat, lon, Genauigkeit, Quelle)."""
-        best, phone, c = None, self.car.phone(), self.car.state or {}
-        got = self.car.tracker(phone["tracker"]) if phone and phone["tracker"] else None
-        if got:
-            best = (got[2], got[0], got[1], got[3], "Handy")
-        if c.get("lat") is not None and c.get("pos_ts") and (best is None or c["pos_ts"] > best[0]):
-            best = (c["pos_ts"], c["lat"], c["lon"], 30, "Auto")
-        return best
-
-    @property
-    def pace(self):
-        """Wievielmal so lange wie geplant der Rest gerade dauert."""
-        jam = self.t.get("jam") or {}
-        return jam.get("pace", 1.0) if self.clock() - jam.get("ts", 0) < 3 * TRAFFIC_S else 1.0
 
     def _reading(self, value, ts, src):
         """Echter Akkustand. Zwei echte Werte in derselben Etappe ergeben den Verbrauch dieser Fahrt."""
@@ -415,6 +289,12 @@ class Trip:
         pts, cum = tr["pts"], tr["cum"]
         # Hin- und Rückweg liegen oft auf derselben Straße. Deshalb nur so weit vorausschauen, wie das Auto gekommen sein kann.
         moved = dist(t["fix"], p)
+        if 60 < moved < 6000:
+            t["course"] = [round(bearing(t["fix"], p)), t["pos"]["ts"]]
+        # still: Bezugspunkt, wann zuletzt schneller als zu Fuß, wann am Bezugspunkt
+        still, ts = t.setdefault("still", [*p, t["pos"]["ts"], t["pos"]["ts"]]), t["pos"]["ts"]
+        if (gone := dist(still[:2], p)) > 400:
+            t["still"] = [*p, ts if gone / max(1, ts - still[3]) > WALK_MS else still[2], ts]
         lo = max(0, bisect_left(cum, t["s"] - 2000) - 1)
         reach = t["s"] + 1.8 * moved + 2500
         halt = self.next_halt()
@@ -561,20 +441,20 @@ class Trip:
             return
         # Zweimal hintereinander neben der Strecke
         if t["off"] >= 2:
-            if t.get("auto") and t["km0"] + t["s"] < SENSE_SURE_M:
+            if t.get("auto") and not t.get("why") and t["km0"] + t["s"] < SENSE_SURE_M:
                 await self.stop("Andere Fahrt erkannt")
                 await self.command("clear_notification", {"tag": "ioniq-sense"})
                 return
-            await self._replan("Andere Strecke erkannt")
+            await self._replan("Andere Strecke erkannt", strayed=True)
             return
         level = self.soc_now()
-        goal_s, _ = self.refill(t["s"])
+        goal_s, _ = self.refill(min([t["s"], *(x["s"] - 2 for x in self._spots())]))  # wer gerade an der Säule ankommt, ist noch nicht daran vorbei
         left = level - self.pct(t["s"], goal_s)
         floor = self.store.settings["plan"]["min_stop_soc"] - 4 if goal_s < self.end else t["plan"]["arrival_target"] - 5
         floor = max(4, floor)
         if t["floor"] is not None:
             floor = min(floor, t["floor"] - 3)
-        if self.model(t["s"]) - t.get("seen", 0.0) >= SILENT_KWH and left < floor + 14 and self._once(f"ask{t['leg']}/{t.get('halt', 0)}/{t['plan']['id']}"):
+        if not t.get("quiet") and self.model(t["s"]) - t.get("seen", 0.0) >= SILENT_KWH and left < floor + 14 and self._once(f"ask{t['leg']}/{t.get('halt', 0)}/{t['plan']['id']}"):
             await self.push("Stimmt der Akkustand?", f"Vom Auto kommt gerade nichts, gerechnet sind {level:.0f} %. Zeigt es etwas anderes, trag es ein. Beim Fahren macht das der Beifahrer.", tag="soc",
                             actions=[{"action": SOC_ACTION, "title": "Akku eintragen", "behavior": "textInput"}])
         if left < floor:
@@ -635,10 +515,13 @@ class Trip:
         return f"Der Akku reicht, Ankunft mit rund {max(0, self.soc_now() - self.pct(self.t['s'], until)):.0f} %."
 
     def link(self):
-        """Google Maps bis zum nächsten Zwischenziel oder zum Ziel."""
-        halt, stops = self.next_halt(), self.t["plan"]["stops"][self.t["leg"]:]
-        stops = stops[1:] if self.t["status"] == "charge" else stops
-        return gmaps([s for s in stops if not halt or s["s"] <= halt["s"]], halt or self.t["dest"], "highways" if "motorways" in (self.t["plan"].get("wish") or {}).get("avoid", ()) else "")
+        """Google Maps bis zum nächsten Zwischenziel oder zum Ziel. Fährt der Plan einen anderen Weg als üblich, lenkt ein Punkt darauf dorthin."""
+        t, halt = self.t, self.next_halt()
+        way, steer = t["plan"]["stops"][t["leg"]:], t["plan"].get("steer")
+        way = way[1:] if t["status"] == "charge" else way
+        if steer and steer["s"] > t["s"] + 1500:
+            way = sorted([*way, steer], key=lambda x: x["s"])
+        return gmaps([s for s in way if not halt or s["s"] <= halt["s"]], halt or t["dest"], "highways" if "motorways" in (t["plan"].get("wish") or {}).get("avoid", ()) else "")
 
     async def skip_halt(self):
         """Das nächste Zwischenziel auslassen und neu planen."""
@@ -652,7 +535,24 @@ class Trip:
                 await self._replan("Neu geplant", manual=True)
         self.save()
 
-    async def _replan(self, reason, low=None, pin=(), quiet=True, max_extra=None, manual=False, ways=False):
+    async def _plan(self, here, level, rest, lead, **options):
+        """Neu planen, möglichst ohne Säulen in den nächsten lead Metern. Geht es sonst nicht oder nur knapp, dann doch mit ihnen."""
+        tight, problem = None, None
+        for near in dict.fromkeys((lead, 0)):
+            try:
+                got = await self.planner.plan(here, self.t["dest"], level, lead=near, **options, **rest)
+            except PlanError as e:
+                problem = problem or e
+                continue
+            if not got["tight"]:
+                return got
+            tight = tight or got
+        if not tight:
+            raise problem
+        return tight
+
+    async def _replan(self, reason, low=None, pin=(), quiet=True, max_extra=None, manual=False, ways=False, strayed=False, lead=None):
+        """strayed: Der Fahrer hat selbst eine andere Straße genommen. Sonst gehört ein neuer Weg genauso in die Mitteilung wie eine neue Säule."""
         t, now = self.t, self.clock()
         if now - t["last_plan"] < COOLDOWN and not manual:
             return False
@@ -661,7 +561,9 @@ class Trip:
         old_next = self.next_stop()
         old_left = (self.secs(self.end) - self.secs(t["s"])) / 60 + sum(s["min"] + 5 for s in t["plan"]["stops"][t["leg"]:])
         try:
-            plan = await self.planner.plan(here, t["dest"], level, pin=pin, ways=ways, **rest)
+            if lead is None:
+                lead = 0 if manual or t["status"] != "drive" or old_next and old_next["s"] - t["s"] < 8000 else SOON_M
+            plan = await self._plan(here, level, rest, lead, pin=pin, ways=ways)
         except PlanError as e:
             t["off"] = 0
             if low is not None:
@@ -675,15 +577,24 @@ class Trip:
             return False
         if max_extra is not None and plan["total_min"] > old_left + max_extra:
             return False
+        if t.get("why") and not manual and plan["eta"] > t["due"]:  # das wird immer weiter: Das Ziel war falsch geraten
+            await self.stop("Andere Fahrt erkannt")
+            return False
+        bend = None if strayed else await asyncio.to_thread(self._bend, plan["_track"], t["s"])
+        if bend:  # Google Maps soll denselben Weg nehmen
+            plan["steer"] = bend
         new_next = plan["stops"][0] if plan["stops"] else None
         same = (old_next or {}).get("id") == (new_next or {}).get("id")
         t["km0"] += t["s"]
         t["m0"] = self.model(t["s"])
         t |= {"plan": plan, "leg": 0, "s": 0.0, "off": 0, "floor": plan["legs"][0]["soc1"] if low is not None and same else None, "skip_hits": 0, "status": "drive", "charge": None, "stay": None, "halt": 0, "offer": None, "fix": [here["lat"], here["lon"]],
               "jam": {"ts": now} if plan["source"]["route"] == "TomTom" else {k: v for k, v in (t.get("jam") or {}).items() if k != "told"}}  # TomTom rechnet den Stau schon mit ein
+        plan["gmaps"] = self.link()
         self.event("route", reason + ": " + self._describe(plan))
-        if not same or not quiet or manual:
-            if self.store.settings["notify"]["reroute"] and not manual:
+        if not same or bend or not quiet or manual:
+            if t.get("quiet") and plan["stops"] and not manual:
+                await self._short(reason)
+            elif self.store.settings["notify"]["reroute"] and not manual and not t.get("quiet"):
                 await self.push(reason, self._describe(plan), url=plan["gmaps"], tag="route")
                 if self.store.settings["notify"]["auto_navigate"]:
                     await self.navigate(plan["gmaps"])
@@ -691,19 +602,20 @@ class Trip:
 
     @staticmethod
     def _describe(plan):
+        way = f"Über {plan['steer']['road']}. " if (plan.get("steer") or {}).get("road") else ""
         if not plan["stops"]:
-            return f"Ohne Laden bis zum Ziel, Ankunft mit {plan['arrival_soc']:.0f} %."
+            return f"{way}Ohne Laden bis zum Ziel, Ankunft mit {plan['arrival_soc']:.0f} %."
         s = plan["stops"][0]
         where = "" if s.get("land") == "NL" else s["addr"].split(",")[-1].strip()  # dort fehlt der Ort in der Adresse
-        return f"Laden bei {s['name']}{' in ' + where if where else ''} bis {s['soc1']:.0f} %, rund {s['min']:.0f} min, {s['ct']:.0f} ct. Ankunft mit {plan['arrival_soc']:.0f} %."
+        return f"{way}Laden bei {s['name']}{' in ' + where if where else ''} bis {s['soc1']:.0f} %, rund {s['min']:.0f} min, {s['ct']:.0f} ct. Ankunft mit {plan['arrival_soc']:.0f} %."
 
     # ---------- Handy ----------
 
     def phone(self):
         return (self.car.phone() or {}).get("id")
 
-    async def push(self, title, text, url=None, tag="ioniq", channel="Ioniq Route", path="/ioniq-app#route", icon="mdi:ev-station", actions=()):
-        """url öffnet eine andere App, path eine Seite in Home Assistant. actions: weitere Knöpfe, sie melden sich als Ereignis zurück."""
+    async def push(self, title, text, url=None, tag="ioniq", channel="Ioniq Route", path="/ioniq-app#route", icon="mdi:ev-station", actions=(), timeout=0):
+        """url öffnet eine andere App, path eine Seite in Home Assistant. actions: weitere Knöpfe, sie melden sich als Ereignis zurück. timeout: verschwindet nach so vielen Sekunden."""
         phone = self.phone()
         self.store.log("push", f"{title}: {text}")
         if not phone:
@@ -713,6 +625,8 @@ class Trip:
         buttons = ([{"action": "URI", "title": "Route öffnen", "uri": url}] if url else []) + [x if isinstance(x, dict) else {"action": x[0], "title": x[1]} for x in actions]
         if buttons:
             data["actions"] = buttons
+        if timeout:
+            data["timeout"] = timeout
         try:
             await self.bridge.notify(phone, title, text, data)
             return True
@@ -729,8 +643,24 @@ class Trip:
             LOG.warning("Befehl ans Handy: %s", e)
 
     async def navigate(self, url):
-        await self.command("command_activity", {"intent_action": "android.intent.action.VIEW", "intent_uri": url,
-                                                "intent_package_name": "com.google.android.apps.maps"})
+        """Google Maps direkt öffnen, auch auf dem Bildschirm im Auto. Android verlangt dafür einmal die Erlaubnis, über anderen Apps zu erscheinen."""
+        await self.command("command_activity", {"intent_action": "android.intent.action.VIEW", "intent_uri": url, "intent_package_name": MAPS})
+
+    async def rehearse(self):
+        """Eine Probe: So sieht der Vorschlag unterwegs aus."""
+        return await self.push("Bessere Route: 12 min schneller", "Das ist eine Probe. Über B70 statt A31. Stau auf der A31, 18 min. Ankunft 17:45 Uhr mit 22 %.", tag="offer", timeout=600, actions=[(TRY_ACTION, "Übernehmen")])
+
+    async def rehearsed(self):
+        """„Übernehmen“ in der Probe."""
+        opens = self.store.settings["notify"]["auto_navigate"]
+        if opens:
+            await self.maps()
+        await self.push("Probe geklappt", "Deine Antwort ist angekommen. Unterwegs öffnet sich jetzt Google Maps mit der neuen Route." if opens else "Deine Antwort ist angekommen. Unterwegs kommt jetzt die neue Route zum Antippen.", tag="offer", timeout=600)
+
+    async def maps(self):
+        """Google Maps zur Probe öffnen. Fehlt die Erlaubnis, fragt die App von Home Assistant danach."""
+        home = self.car.zone_home() or self.store.get("recent", [None])[0]
+        await self.navigate(gmaps([], home) if home else "https://www.google.com/maps")
 
     # ---------- Anzeige ----------
 
@@ -769,6 +699,6 @@ class Trip:
             "active": True, "status": t["status"], "dest": t["dest"], "started": t["started"], "soc": round(level, 1), "soc_src": t["soc"]["src"],
             "soc_age": round((now - t["soc"]["ts"]) / 60), "next": rows[0] if rows else None, "ahead": rows, "stay": t["stay"] if staying else None, "stops_left": sum(r["kind"] == "stop" for r in rows), "arrival_soc": round(arrival), "eta": now + (ride(self.end) + load) * 60, "late": round(ride(self.end) * (1 - 1 / self.pace)),
             "km_left": round((self.end - t["s"]) / 1000, 1), "corr": round(t["factor"] / t["f0"], 2), "pos": t["pos"], "progress": round(t["s"] / max(1, self.end), 4), "s": round(t["s"]),
-            "real_kw": (t["charge"] or {}).get("real_kw"), "offer": t.get("offer"), "off": t["off"] > 0, "events": t["events"][-8:][::-1], "gmaps": self.link(),
+            "real_kw": (t["charge"] or {}).get("real_kw"), "offer": t.get("offer"), "quiet": bool(t.get("quiet")), "why": t.get("why") or "", "jam": trouble((t.get("jam") or {}).get("cause")), "off": t["off"] > 0, "events": t["events"][-8:][::-1], "gmaps": self.link(),
             "plan": {k: v for k, v in plan.items() if k != "_track"}, "leg": t["leg"],
         }

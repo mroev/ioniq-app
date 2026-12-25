@@ -28,6 +28,11 @@ def trip(key):
     return lambda h: h.trip.view().get(key) if h.trip.active else None
 
 
+def better(h):
+    """Der offene Vorschlag für eine bessere Route."""
+    return h.trip.view().get("offer") if h.trip.active else None
+
+
 def stop(key):
     return lambda h: (h.trip.view().get("next") or {}).get(key) if h.trip.active else None
 
@@ -61,7 +66,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     hub = entry.runtime_data
     async_add_entities([*(IoniqSensor(hub, entry.entry_id, *row) for row in SENSORS), *(PriceSensor(hub, entry.entry_id, k, n) for k, n in KINDS.items()),
                         StationSensor(hub, entry.entry_id), ChargerPriceSensor(hub, entry.entry_id), ChargerSensor(hub, entry.entry_id), LeaveSensor(hub, entry.entry_id),
-                        LinkSensor(hub, entry.entry_id), *(TargetSensor(hub, entry.entry_id, *row) for row in TARGETS)])
+                        LinkSensor(hub, entry.entry_id), OfferSensor(hub, entry.entry_id), *(TargetSensor(hub, entry.entry_id, *row) for row in TARGETS)])
 
 
 class IoniqSensor(IoniqEntity, SensorEntity):
@@ -168,6 +173,20 @@ class LinkSensor(IoniqSensor):
     def extra_state_attributes(self):
         v = self.hub.guard.view()
         return {"fine": v["fine"], "list": v["bad"]}
+
+
+class OfferSensor(IoniqSensor):
+    """Bessere Route während der Fahrt, etwa für eigene Automationen."""
+
+    _unrecorded_attributes = frozenset({"why", "minutes", "euro", "arrival", "soc", "road", "station"})
+
+    def __init__(self, hub, entry_id):
+        super().__init__(hub, entry_id, "offer", "Bessere Route", lambda h: (better(h) or {}).get("text", "")[:250] or None, None, None, None, "mdi:map-marker-path", None)
+
+    @property
+    def extra_state_attributes(self):
+        o = better(self.hub)
+        return {"why": o.get("why", ""), "minutes": o["min"], "euro": o["eur"], "arrival": dt.datetime.fromtimestamp(o["eta"], dt.UTC).isoformat(), "soc": o["soc"], "road": o["road"], "station": o["name"]} if o else None
 
 
 def charger_text(r):

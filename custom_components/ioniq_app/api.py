@@ -265,7 +265,7 @@ async def trip_post(hub, _request, rest, body):
     if not trip.active:
         return trip.view()
     if action == "stop":
-        await trip.stop()
+        await trip.leave("Fahrt beendet")
     elif action == "position":
         ts = body.get("ts")
         await trip.position(number(body.get("lat"), -90, 90, "Position fehlt"), number(body.get("lon"), -180, 180, "Position fehlt"),
@@ -279,6 +279,11 @@ async def trip_post(hub, _request, rest, body):
         await trip.skip_halt()
     elif action == "swap":
         await trip.swap(body.get("yes") is not False)
+    elif action == "join":
+        await trip.join()
+        trip.save()
+    elif action == "wrong":
+        await trip.leave()
     elif action == "replan":
         await trip.replan(exclude=ids(body.get("exclude")), pin=ids(body.get("pin")))
     else:
@@ -288,8 +293,11 @@ async def trip_post(hub, _request, rest, body):
 
 async def test(hub, _request, rest, _body):
     if rest and rest[0] == "push":
-        if not await hub.trip.push("Ioniq App", "Mitteilungen kommen an.", tag="test"):
+        if not await hub.trip.rehearse():
             raise Bad("Kein Handy gewählt oder Home Assistant nimmt die Mitteilung nicht an")
+        return {"ok": True}
+    if rest and rest[0] == "maps":
+        await hub.trip.maps()
         return {"ok": True}
     checks = await hub.providers.check()
     if hub.fuel.active:
