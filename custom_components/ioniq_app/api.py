@@ -299,6 +299,8 @@ async def test(hub, _request, rest, _body):
     if rest and rest[0] == "maps":
         await hub.trip.maps()
         return {"ok": True}
+    if rest and rest[0] == "drive":
+        return await hub.desk.trial(body)
     checks = await hub.providers.check()
     if hub.fuel.active:
         await hub.fuel_tick(force=True)

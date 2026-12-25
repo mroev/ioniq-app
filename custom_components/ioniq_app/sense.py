@@ -15,6 +15,7 @@ from .providers import ProviderError
 
 LOG = logging.getLogger("ioniq.sense")
 SENSE_KMH = 45     # schneller fährt kein Rennrad: So erkennt die App, dass eine geplante Fahrt mit dem Auto begonnen hat
+APART_S = 55       # so weit liegen zwei Positionen auseinander, aus denen sie ein Tempo rechnet
 SENSE_M = 5000     # so weit muss sie der Planung schon folgen, die ersten Kilometer sind für viele Ziele dieselben
 SENSE_BEFORE, SENSE_AFTER = 45 * 60, 3 * 3600  # Losfahren vor und nach der geplanten Abfahrt
 SENSE_SURE_M = 25_000  # biegt sie vorher ab, war es wohl eine andere Fahrt
@@ -101,14 +102,14 @@ class Sense:
         self._follow(spot)
         if now - spot[0] > 300:
             return
-        before, self._seen = self._seen, spot
+        before = self._seen
+        if before and before[4] == spot[4] and spot[0] - before[0] < APART_S:
+            return  # mit Google Maps meldet sich das Handy alle 30 Sekunden, das ist für ein Tempo zu dicht. Verglichen wird weiter mit der alten Stelle
+        self._seen = spot
         if not before or before[4] != spot[4]:
             return
-        if before[0] == spot[0]:
-            self._seen = before
-            return
         gone, took = dist(before[1:3], spot[1:3]), spot[0] - before[0]
-        if not 45 <= took <= 900 or gone < 900 or gone / took * 3.6 < SENSE_KMH:
+        if took > 900 or gone < 750 or gone / took * 3.6 < SENSE_KMH:
             return
         if not (wanted["sense"] and await self._planned(before, spot, gone)) and wanted["guess"] and not self.t:
             await self._guess()
@@ -158,15 +159,13 @@ class Sense:
 
     def _in_car(self):
         """Ist das wirklich der Ioniq? Im Zug oder als Beifahrer fährt das Handy ohne ihn."""
-        c, (first, *rest) = self.car.state or {}, self._trail
-        if self._trail[-1][4] == "Auto" or self.car.linked():
-            return True
+        c, (first, *rest), linked = self.car.state or {}, self._trail, self.car.linked()
         if c.get("lat") is None or not c.get("pos_ts"):
-            return False
+            return linked
         here = c["lat"], c["lon"]
         if rest and c["pos_ts"] > rest[0][0] + 240:  # es hat sich seit der Abfahrt gemeldet: War es auf derselben Strecke?
             return dist(here, first[1:3]) > 1500 and min(dist(here, p[1:3]) for p in rest) < 4000
-        return dist(here, first[1:3]) < 600
+        return dist(here, first[1:3]) < (1500 if linked else 600)  # Android Auto gibt es auch in anderen Autos
 
     def _level(self):
         """Akkustand jetzt. Ist die letzte Meldung von vor der Abfahrt, kommt der gefahrene Weg überschlagen dazu."""
@@ -188,13 +187,18 @@ class Sense:
             except ProviderError:
                 return None
             self._ways[key] = await asyncio.to_thread(lambda: [(line, cumulative(line)) for line in (simplify(r.points, 40) for r in routes)])
-        best = None
-        for line, cum in self._ways[key]:
-            hits = [(*project(p[1:3], line, cum)[:2], min(900, max(350, p[3] + 200))) for p in trail[1:]]
-            near = [s for s, off, wide in hits if off < wide]
-            if len(near) >= 0.8 * len(hits) and hits[-1][1] < hits[-1][2] and near[-1] >= max(near) - 1500:
-                best = max(best or 0.0, near[-1] / cum[-1])
-        return best
+        marks = trail[1:][::-1][::max(1, len(trail) // 20)][::-1]  # ein paar Stellen genügen, die letzte gehört immer dazu
+
+        def match():
+            best = None
+            for line, cum in self._ways[key]:
+                hits = [(*project(p[1:3], line, cum)[:2], min(900, max(350, p[3] + 200))) for p in marks]
+                near = [s for s, off, wide in hits if off < wide]
+                if len(near) >= 0.8 * len(hits) and hits[-1][1] < hits[-1][2] and near[-1] >= max(near) - 1500:
+                    best = max(best or 0.0, near[-1] / cum[-1])
+            return best
+
+        return await asyncio.to_thread(match)
 
     async def _guess(self):
         """Ohne Planung unterwegs: Führt der Weg zu einem Ziel, das infrage kommt?"""

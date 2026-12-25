@@ -7,7 +7,7 @@ from collections import OrderedDict
 
 from . import opendata, prices
 from .advice import advise
-from .geo import dist
+from .geo import at, course, dist, interp, stretch
 from .planner import AVOID, WEIGHT
 from .energy import LOADS
 
@@ -138,6 +138,36 @@ class Desk:
         plan = await self.planner.adjust(str(body.get("plan_id") or ""), {str(body.get("key") or "")[:80]: math.floor(number(body.get("soc"), 10, 100, "Ladeziel fehlt"))})
         self._file([plan])
         return public(plan)
+
+    async def trial(self, body):
+        """Probefahrt: planen, den Verkehr auf genau dieser Strecke messen und von unterwegs noch einmal planen, wie es die App beim Fahren tut.
+
+        Gemerkt wird davon nichts. Gedacht für „Dienste prüfen“ und die Fehlersuche mit echten Antworten."""
+        start, dest, soc, options, _ = self.read(body)
+        secs = {}
+
+        async def timed(name, job):
+            began = time.monotonic()
+            got = await job
+            secs[name] = round(time.monotonic() - began, 1)
+            return got
+
+        def slim(p):
+            return {k: p[k] for k in ("km", "total_min", "drive_min", "arrival_soc", "low", "tight", "cost", "per100", "road", "source", "warnings", "extras", "weather", "climb")} | {
+                "line": len(p["_track"]["pts"]), "stops": [{k: x[k] for k in ("name", "kw", "s", "soc0", "soc1", "min", "ct", "cost", "avail")} for x in p["stops"]]}
+
+        plan = await timed("plan", self.planner.plan(start, dest, soc, **options))
+        tr = plan["_track"]
+        end = tr["cum"][-1]
+        got = await timed("live", self.providers.live(stretch(tr["pts"], tr["cum"], 0, end), plan["cruise"], 3000))
+        live = got and {"metres": round(got[0].metres / end, 3), "min": round(got[0].secs[-1] / 60, 1), "planned": round(tr["secs"][-1] / 60, 1), "roads": len([r for r in got[0].roads if r[0]]),
+                        "jams": [[round(a / 1000, 1), round(b / 1000, 1), round(t / 60, 1), kind] for a, b, t, kind in got[0].jams],
+                        "better": got[1] and {"min": round((got[0].secs[-1] - got[1].secs[-1]) / 60, 1), "via": got[1].via}}
+        s = end * number(body.get("share", 0.25), 0, 0.9, "Anteil zwischen 0 und 0,9")
+        here = at(tr["pts"], tr["cum"], s)
+        level = soc - interp(tr["cum"], tr["kwh"], s) / tr["cap"] * 100 + sum(x["soc1"] - x["soc0"] for x in plan["stops"] if x["s"] < s)
+        rest = await timed("rest", self.planner.plan({"lat": here[0], "lon": here[1], "name": "Unterwegs"}, dest, max(1.0, level), ways=True, lead=9000, heading=round(course(tr["pts"], tr["cum"], s)), **options))
+        return {"secs": secs, "plan": slim(plan), "live": live, "rest": slim(rest) | {"from": round(s), "soc": round(level, 1), "left_min": round((tr["secs"][-1] - interp(tr["cum"], tr["secs"], s)) / 60, 1)}}
 
     async def advice(self, plan_id):
         entry = self.planner.memo.get(plan_id)
