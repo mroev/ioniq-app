@@ -83,12 +83,25 @@ Unter „Mehr“ → „Paket einspielen“ lassen sich Dashboards und Automatio
 }
 ```
 
+## Benutzer
+
+Ein normaler Benutzer sieht in Home Assistant alles. Unter „Mehr“ → „Benutzer“ legt der Besitzer für jeden fest, was er sieht: Bereiche (Energie, Tanken, Wetter), einzelne Kalender, Listen, Seiten und Auswahlfelder. Der erste eingeschaltete Eintrag unter „Seiten“ ist die Startseite.
+
+- Jeder eingeschränkte Benutzer bekommt eine eigene Rechtegruppe von Home Assistant. Sie gilt für Zustände, Suche, Verlauf, Kalender und Dienste, auch wenn die App einmal nicht läuft
+- Vorlagen, Logbuch, Statistik, Dashboards, Seitenleiste und Assistent beantwortet Home Assistant, ohne auf Rechte zu sehen. Davor setzt die App eine eigene Prüfung, sie wirkt nur, solange die App läuft. Eine Vorlage geht nur durch, wenn sie auf einer freigegebenen Seite steht
+- Auto, Route und alles andere in dieser App sind für eingeschränkte Benutzer gesperrt
+- Namen von Entitäten und Geräten bleiben über die Schnittstelle lesbar, ihre Werte nicht
+- Wird ein Benutzer in Home Assistant wieder Administrator, gilt die Einschränkung nicht mehr
+
+Home Assistant hat für eigene Gruppen keine öffentliche Schnittstelle. Nimmt eine neue Fassung sie nicht mehr an, sagt die App das auf derselben Seite, und es gilt der letzte Stand.
+
 ## Aussehen für Dashboards
 
 Die Erweiterung bringt das Aussehen der App auch auf die Dashboards von Home Assistant:
 
 - Farbschema „Ioniq“ für hell und dunkel, auswählbar im Profil. Die Datei liegt nach dem ersten Start in `themes/ioniq.yaml`
-- Karten `custom:ioniq-…`: `title`, `hero` (Ring mit drei Werten), `stat` (große Zahl), `trio`, `chart` (Verlauf mit Umschalter), `list` (auch mit Schaltern), `agenda`, `todo`, `now` und `days` (Wetter), `map` (Karte mit beschrifteten Nadeln), `pick` (Auswahl für einen Dropdown-Helfer), `player`, `buttons`, `hint`, `text`, `tabs` (Leiste unten für schmale Geräte)
+- Karten `custom:ioniq-…`: `title`, `hero` (Ring mit drei Werten), `stat` (große Zahl), `trio`, `chart` (Verlauf mit Umschalter), `list` (auch mit Schaltern), `agenda`, `todo`, `now` und `days` (Wetter), `map` (Karte mit beschrifteten Nadeln), `pick` (Auswahl für einen Dropdown-Helfer), `player`, `buttons`, `hint`, `text`, `tabs` (Leiste unten für schmale Geräte), `board` und `top` (Tafel für ein Tablet an der Wand)
+- **Tafel:** `custom:ioniq-board` in einer Ansicht vom Typ „Panel“ füllt den Bildschirm mit Spalten aus anderen Karten und passt die Größe an. Bei Benutzern ohne Verwalterrechte verschwinden die Leisten von Home Assistant, der Bildschirm bleibt an, von 23 bis 6 Uhr gedimmt, und Unterseiten kehren nach drei Minuten zurück. Langes Drücken auf die Uhr holt die Leisten zurück
 
 Texte und Werte dürfen Vorlagen sein, `~km~` setzt eine Einheit klein. Tippziele gehen kurz als Pfad, Adresse oder Entität:
 
@@ -114,7 +127,7 @@ Eine davon reicht:
 - [Kia Uvo / Hyundai Bluelink](https://github.com/Hyundai-Kia-Connect/kia_uvo)
 - Android Auto über die Home-Assistant-App (Sensor „Car battery“)
 
-Tankpreise liefert Tankerkönig, höchstens alle zehn Minuten.
+Tankpreise liefert Tankerkönig, höchstens alle zehn Minuten. `… um Zuhause` bleibt immer zu Hause, auch wenn das Handy unterwegs ist, und nennt mit `saving_ct`, wie viel Cent der günstigste Preis unter dem der letzten sieben Tage liegt.
 
 ### Ladesäulen
 

@@ -56,7 +56,12 @@ class ApiView(HomeAssistantView):
         if not entries:
             return self.json_message("Die Ioniq App ist in Home Assistant ausgeschaltet", 503)
         hub = entries[0].runtime_data
+        user = request.get("hass_user")
+        if hub.access.limited(user):
+            return self.json_message("Das ist nur für den Besitzer", 403)
         handler = ROUTES.get((request.method, path.split("/")[0]))
+        if path.split("/")[0] == "access" and not (user and user.is_admin):
+            return self.json_message("Das dürfen nur Verwalter", 403)
         if handler is None:
             return self.json_message("Unbekannte Adresse", 404)
         body = {}
@@ -115,6 +120,19 @@ async def links(hub, _request, rest, body):
     if rest and rest[0] == "check":
         await hub.run(hub.guard, "Verbindungen", force=True)
     return hub.guard.view() | {"notify": hub.guard.s["notify"]}
+
+
+async def access_get(hub, _request, _rest, _body):
+    return await hub.access.view()
+
+
+async def access_put(hub, request, rest, body):
+    """Was ein Benutzer sehen darf. wish: null hebt die Einschränkung auf."""
+    try:
+        await hub.access.limit(body.get("user"), body.get("wish"))
+    except ValueError as e:
+        raise Bad(str(e)) from None
+    return await hub.access.view()
 
 
 async def update(hub, _request, rest, _body):
@@ -313,5 +331,5 @@ ROUTES = {
     ("GET", "state"): state, ("GET", "history"): history, ("GET", "charges"): charges, ("PATCH", "charges"): charges, ("GET", "settings"): settings_get,
     ("POST", "fresh"): fresh, ("PUT", "settings"): settings_put, ("GET", "search"): search, ("GET", "places"): recent, ("POST", "plan"): plan, ("GET", "plan"): plan_open, ("POST", "adjust"): adjust, ("GET", "advice"): advice, ("GET", "nearby"): nearby, ("GET", "pauses"): pauses, ("GET", "progress"): progress, ("GET", "crowd"): crowd, ("POST", "picked"): picked, ("GET", "trip"): trip_get,
     ("POST", "trip"): trip_post, ("POST", "test"): test, ("GET", "here"): here, ("GET", "chargers"): chargers, ("GET", "agenda"): agenda, ("POST", "agenda"): agenda,
-    ("GET", "journeys"): journeys, ("GET", "links"): links, ("POST", "links"): links, ("GET", "update"): update, ("POST", "update"): update,
+    ("GET", "access"): access_get, ("PUT", "access"): access_put, ("GET", "journeys"): journeys, ("GET", "links"): links, ("POST", "links"): links, ("GET", "update"): update, ("POST", "update"): update,
 }

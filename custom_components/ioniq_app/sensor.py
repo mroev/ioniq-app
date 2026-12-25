@@ -64,8 +64,8 @@ SENSORS = (
 
 async def async_setup_entry(hass, entry, async_add_entities):
     hub = entry.runtime_data
-    async_add_entities([*(IoniqSensor(hub, entry.entry_id, *row) for row in SENSORS), *(PriceSensor(hub, entry.entry_id, k, n) for k, n in KINDS.items()),
-                        StationSensor(hub, entry.entry_id), ChargerPriceSensor(hub, entry.entry_id), ChargerSensor(hub, entry.entry_id), LeaveSensor(hub, entry.entry_id),
+    async_add_entities([*(IoniqSensor(hub, entry.entry_id, *row) for row in SENSORS), *(PriceSensor(hub, entry.entry_id, k, n, home) for home in (False, True) for k, n in KINDS.items()),
+                        StationSensor(hub, entry.entry_id), StationSensor(hub, entry.entry_id, True), ChargerPriceSensor(hub, entry.entry_id), ChargerSensor(hub, entry.entry_id), LeaveSensor(hub, entry.entry_id),
                         LinkSensor(hub, entry.entry_id), OfferSensor(hub, entry.entry_id), *(TargetSensor(hub, entry.entry_id, *row) for row in TARGETS)])
 
 
@@ -88,14 +88,21 @@ class PriceSensor(IoniqSensor):
 
     _unrecorded_attributes = frozenset({"address", "km", "lat", "lon"})
 
-    def __init__(self, hub, entry_id, kind, name):
-        super().__init__(hub, entry_id, f"fuel_{kind}", f"{name} am günstigsten", lambda h: (h.fuel.cheapest(kind) or {}).get(kind), "€/L", None, M, "mdi:gas-station", 3)
-        self.kind = kind
+    def __init__(self, hub, entry_id, kind, name, home=False):
+        super().__init__(hub, entry_id, f"fuel_home_{kind}" if home else f"fuel_{kind}", f"{name} um Zuhause" if home else f"{name} am günstigsten", lambda h: (h.fuel.cheapest(kind, home) or {}).get(kind), "€/L", None, M, "mdi:gas-station", 3)
+        self.kind, self.home = kind, home
 
     @property
     def extra_state_attributes(self):
-        s = self.hub.fuel.cheapest(self.kind)
-        return {"station": s["name"], "address": ", ".join(x for x in (s["street"], s["place"]) if x), "km": s["km"], "lat": s["lat"], "lon": s["lon"]} if s else None
+        f = self.hub.fuel
+        s = f.cheapest(self.kind, self.home)
+        if not s:
+            return None
+        out = {"station": s["name"], "address": ", ".join(x for x in (s["street"], s["place"]) if x), "km": s["km"], "lat": s["lat"], "lon": s["lon"]}
+        if self.home:
+            usual = f.usual(self.kind)
+            out |= {"place": s["place"], "usual": usual, "saving_ct": round((usual - s[self.kind]) * 100, 1) if usual else None}
+        return out
 
 
 class StationSensor(IoniqSensor):
@@ -103,13 +110,18 @@ class StationSensor(IoniqSensor):
 
     _unrecorded_attributes = frozenset({"stations", "updated", "near", "error"})
 
-    def __init__(self, hub, entry_id):
-        super().__init__(hub, entry_id, "fuel_stations", "Tankstellen offen", lambda h: h.fuel.view()["open"] if h.fuel.stations else None, None, None, M, "mdi:gas-station", 0)
+    def __init__(self, hub, entry_id, home=False):
+        super().__init__(hub, entry_id, "fuel_home_stations" if home else "fuel_stations", "Tankstellen um Zuhause" if home else "Tankstellen offen",
+                         lambda h: sum(s["open"] for s in self._list()) if self._list() else None, None, None, M, "mdi:gas-station", 0)
+        self.home = home
+
+    def _list(self):
+        return self.hub.fuel.home if self.home else self.hub.fuel.stations
 
     @property
     def extra_state_attributes(self):
         f = self.hub.fuel
-        return {"stations": [{k: v for k, v in s.items() if k != "id"} for s in f.stations], "updated": dt.datetime.fromtimestamp(f.ts, dt.UTC).isoformat() if f.ts else None, "near": f.near, "error": f.error}
+        return {"stations": [{k: v for k, v in s.items() if k != "id"} for s in self._list()], "updated": dt.datetime.fromtimestamp(f.ts, dt.UTC).isoformat() if f.ts else None, "near": "home" if self.home else f.near, "error": f.error}
 
 
 class ChargerPriceSensor(IoniqSensor):

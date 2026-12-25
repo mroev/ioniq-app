@@ -11,6 +11,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 
+from .access import Access
 from .agenda import Agenda
 from .bridge import Bridge
 from .car import CarService
@@ -53,6 +54,7 @@ class Hub:
         self.trip.goals = lambda now: goals(store, self.car, self.agenda, now)
         self.guard = Guard(store, self.bridge, self.trip)
         self.release = Release(hass, self.providers.http)
+        self.access = Access(hass, store)
         self._busy = asyncio.Lock()
         self._watch = None
         self._watched = ()
@@ -63,6 +65,7 @@ class Hub:
         entry.async_on_unload(async_track_time_interval(self.hass, self._tick, timedelta(seconds=30)))
         entry.async_on_unload(self._unwatch)
         entry.async_on_unload(self.hass.bus.async_listen("mobile_app_notification_action", self._answered))
+        self.access.start(entry)
 
     @callback
     def _answered(self, event):

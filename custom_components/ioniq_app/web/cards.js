@@ -64,8 +64,13 @@ button.card{display:flex;flex-direction:column;justify-content:flex-start;align-
 .sum{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:.4rem;margin-top:.7rem}.sum strong{display:block;font:700 1.375rem/1.15 var(--num);letter-spacing:-.02em;font-variant-numeric:tabular-nums}.sum strong small{font-size:.8125rem;font-weight:600;color:var(--t3);letter-spacing:0;margin-left:.1rem}.sum span{font-size:.8125rem;color:var(--t3)}
 .play{display:flex;align-items:center;gap:.85rem}.play img{width:3.25rem;height:3.25rem;border-radius:.7rem;object-fit:cover;flex:none;background:var(--fill)}.play .tx{flex:1;min-width:0}.play .tx b,.play .tx small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}.play .tx small{color:var(--t3);font-size:.875rem;font-weight:400}.play button{width:2.6rem;height:2.6rem;display:grid;place-items:center;border-radius:50%;flex:none}.play button svg{width:1.35rem;height:1.35rem;fill:currentColor}.play button:active{background:var(--fill)}
 nav{position:relative;display:flex;margin:0 auto;width:min(25rem,100%);padding:.3rem;border-radius:2rem;background:var(--glass);backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);box-shadow:var(--shadow),inset 0 0 0 .5px var(--edge)}nav button{flex:1;display:grid;justify-items:center;gap:.1rem;padding:.4rem 0 .35rem;font-size:.6875rem;font-weight:600;color:var(--ion-t2,var(--t1));border-radius:1.7rem}nav button svg,nav button ha-icon{width:1.45rem;height:1.45rem;--mdc-icon-size:1.45rem}nav button[aria-current=page]{color:var(--on);background:var(--fill)}
+.topbar{display:flex;align-items:center;gap:2rem;padding:.1rem .35rem}.clk{display:flex;align-items:baseline;gap:1.1rem;touch-action:manipulation}.clk b{font:700 3.5rem/1 var(--num);letter-spacing:-.035em;font-variant-numeric:tabular-nums}.clk span{font-size:1.1875rem;font-weight:600;color:var(--t3)}
+.wx{display:flex;align-items:center;gap:.8rem;margin-left:auto}.wx .sym svg{width:2.6rem;height:2.6rem;display:block}.wx>b{font:700 2.25rem/1 var(--num);letter-spacing:-.03em}.wx strong,.wx small{display:block}.wx strong{font-weight:600}.wx small{color:var(--t3);font-size:.875rem}
+.fore{display:flex;gap:1.35rem;padding-left:1.6rem;border-left:.5px solid var(--line)}.fore div{display:grid;justify-items:center;gap:.15rem;font-size:.8125rem;color:var(--t3)}.fore svg{width:1.45rem;height:1.45rem;display:block}.fore b{font-weight:600;color:var(--t1);font-variant-numeric:tabular-nums;font-size:.9375rem}.fore b i{font-style:normal;font-weight:500;color:var(--t3);margin-left:.3rem}
+.seg.lists{grid-auto-columns:auto;overflow-x:auto;scrollbar-width:none;margin-bottom:.6rem}.seg.lists button{white-space:nowrap;padding:0 .7rem}.seg.lists u{text-decoration:none;color:var(--t3);margin-left:.3rem;font-variant-numeric:tabular-nums}
+.daycap{padding:.95rem .25rem .4rem;font-weight:600;font-size:.9375rem;color:var(--t3)}.daycap:first-child{padding-top:.1rem}.daycap b{color:var(--t1);font-weight:700;margin-right:.35rem}
 .empty{color:var(--t3);padding:1rem}.fine{color:var(--t3);font-size:.8125rem;padding:.1rem .25rem 0}
-.seg.solo button{min-height:2.35rem}
+.seg.solo button{min-height:2.35rem}.seg.rich button{padding:.4rem 0 .5rem;font-size:.8125rem}.seg.rich b{display:block;font:700 1.375rem/1.15 var(--num);letter-spacing:-.02em;font-variant-numeric:tabular-nums}.seg.rich{border-radius:1.15rem}.seg.rich button{border-radius:1rem}
 .card.map{padding:0;overflow:hidden;isolation:isolate}.card.map>.gl{position:absolute;inset:0;background:var(--fill)}.card.map .foot{position:absolute;left:.6rem;right:.6rem;bottom:.6rem;background:var(--glass);backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);box-shadow:var(--shadow),inset 0 0 0 .5px var(--edge);border-radius:1rem;padding:.75rem .85rem;z-index:3}
 .foot .hd{display:flex;align-items:center;gap:.75rem}.foot .hd>div{flex:1;min-width:0}.foot .hd b{display:block;font-weight:600}.foot .hd small{display:block;color:var(--ion-t2,var(--t1));font-size:.8125rem}.foot .goto{display:flex;align-items:center;gap:.35rem;background:var(--accent);color:#fff;font-weight:600;font-size:.9rem;border-radius:2rem;padding:.5rem .85rem;flex:none}.foot .goto svg{width:1rem;height:1rem}
 .foot .vals{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:.4rem;margin-top:.6rem}.foot .vals strong{display:block;font:700 1.125rem/1.15 var(--num);font-variant-numeric:tabular-nums}.foot .vals span{font-size:.75rem;color:var(--ion-t2,var(--t1))}
@@ -150,6 +155,7 @@ const tag = (el, cls, body, more = "") => `<${el ? "button" : "section"} class="
 
 // ---------- Titel und Zwischentitel ----------
 class Title extends Card {
+  start() { if (this.cfg.wall && !this.ha.user?.is_admin) { WALL.home = this.cfg.wall; WALL.base = "/" + this.cfg.wall.split("/")[1]; if (!WALL.free) for (const t of [0, 300, 1200]) setTimeout(() => WALL.base && kiosk(true), t); } } // Unterseite der Tafel, direkt geöffnet
   view() { const c = this.cfg; return c.small ? `<${c.tap ? "button" : "div"} class="head" ${this.act(c.tap)}><h2>${esc(txt(this.v(c.title)))}</h2>${c.tap ? icon("chevron-right") : ""}</${c.tap ? "button" : "div"}>`
     : `<div class="top"><div><h1>${esc(txt(this.v(c.title)))}</h1>${c.note ? `<p class="sub">${esc(txt(this.v(c.note)))}</p>` : ""}</div>${(c.buttons || []).map((b) => `<button class="round press" ${this.act(b.tap)} aria-label="${esc(b.name)}" title="${esc(b.name)}">${icon(b.icon)}</button>`).join("")}</div>`; }
 }
@@ -207,11 +213,11 @@ class Agenda extends Card {
   stop() { clearInterval(this.timer); }
   async load() {
     const c = this.cfg, now = Date.now(), q = `?start=${new Date(now).toISOString()}&end=${new Date(now + (c.days || 14) * 864e5).toISOString()}`;
-    const all = (await Promise.all(c.entities.map(async (x) => { const id = x.entity || x; try { return (await this.ha.callApi("GET", `calendars/${id}${q}`)).map((e) => ({ ...e, color: x.color, id })); } catch { return []; } }))).flat();
-    const seen = new Set(), out = [];
-    for (const e of all.map((e) => ({ name: e.summary, whole: !e.start.dateTime, at: new Date(e.start.dateTime || e.start.date + "T00:00:00"), end: new Date(e.end.dateTime || e.end.date + "T00:00:00"), color: e.color, id: e.id })).sort((a, b) => a.at - b.at || a.whole - b.whole)) {
+    const all = (await Promise.all(c.entities.map(async (x) => { const id = x.entity || x; try { return (await this.ha.callApi("GET", `calendars/${id}${q}`)).map((e) => ({ ...e, color: x.color, who: x.name, id })); } catch { return []; } }))).flat();
+    const seen = new Map(), out = [];
+    for (const e of all.map((e) => ({ name: e.summary, whole: !e.start.dateTime, at: new Date(e.start.dateTime || e.start.date + "T00:00:00"), end: new Date(e.end.dateTime || e.end.date + "T00:00:00"), color: e.color, id: e.id, who: e.who, where: e.location })).sort((a, b) => a.at - b.at || b.whole - a.whole)) {
       if (e.at < midnight() || (!e.whole && e.end < now)) continue; // laufende mehrtägige Einträge wie Urlaub weglassen
-      const key = e.name + e.at.toDateString(); if (seen.has(key)) continue; seen.add(key); out.push(e);
+      const key = e.name + e.at.toDateString(), twin = seen.get(key); if (twin) { if (e.who && twin.who && !twin.who.split(", ").includes(e.who)) twin.who += ", " + e.who; continue; } seen.set(key, e); out.push(e);
     }
     this.events = out.slice(0, c.max || 4); this.draw();
   }
@@ -219,18 +225,24 @@ class Agenda extends Card {
   view() {
     if (!this.events) return `<div class="list"><p class="empty">Termine werden geholt</p></div>`;
     if (!this.events.length) return `<div class="list"><p class="empty">In den nächsten Tagen steht nichts an</p></div>`;
-    return `<div class="list">${this.events.map((e) => tag(this.act(this.cfg.tap || "/calendar"), "row", `<i class="bar" style="background:${col(e.color || "blue")}"></i><span class="tx">${esc(e.name)}</span><span class="val">${dayName(e.at)}${e.whole ? "" : " " + clock(e.at)}</span>`)).join("")}</div>`;
+    const g = this.cfg.group, tap = this.cfg.tap === undefined ? "/calendar" : this.cfg.tap, row = (e) => tag(this.act(tap), "row", `<i class="bar" style="background:${col(e.color || "blue")}"></i><span class="tx">${esc(e.name)}${e.who || g && e.where ? `<small>${esc([e.who, g && e.where?.split(/[\n,]/)[0]].filter(Boolean).join(" · "))}</small>` : ""}</span><span class="val">${g ? (e.whole ? "ganztägig" : clock(e.at)) : dayName(e.at) + (e.whole ? "" : " " + clock(e.at))}</span>`);
+    if (!g) return `<div class="list">${this.events.map(row).join("")}</div>`;
+    const days = new Map(); for (const e of this.events) { const k = +new Date(e.at).setHours(0, 0, 0, 0); days.set(k, [...(days.get(k) || []), e]); }
+    return [...days].map(([k, l]) => { const n = dayName(k, true), d = new Date(k).toLocaleDateString("de-DE", { day: "numeric", month: "long" }); return `<p class="daycap"><b>${/^\d/.test(n) || / \d/.test(n) ? new Date(k).toLocaleDateString("de-DE", { weekday: "long" }) : n}</b>${d}</p><div class="list">${l.map(row).join("")}</div>`; }).join("");
   }
 }
 // ---------- Einkaufsliste ----------
 class Todo extends Card {
-  start() { this.stop(); this.sub = this.ha.connection.subscribeMessage((m) => { this.items = m.items; this.draw(); }, { type: "todo/item/subscribe", entity_id: this.cfg.entity }); this.sub.catch(() => { this.items = []; this.draw(); }); }
+  get lists() { return this.cfg.lists || [{ entity: this.cfg.entity, name: this.cfg.name }]; }
+  get id() { return this.pick || this.lists.find((l) => +this.ha.states[l.entity]?.state > 0)?.entity || this.lists[0].entity; }
+  watch() { return this.cfg.lists ? this.lists.map((l) => l.entity) : []; }
+  start() { this.stop(); const id = this.now = this.id; this.sub = this.ha.connection.subscribeMessage((m) => { this.items = m.items; this.draw(); }, { type: "todo/item/subscribe", entity_id: id }); this.sub.catch(() => { this.items = []; this.draw(); }); }
   stop() { this.sub?.then((u) => u()).catch(() => {}); this.sub = null; }
   view() {
-    const open = (this.items || []).filter((i) => i.status === "needs_action"), id = this.cfg.entity;
-    return `<div class="list">${open.map((i) => `<button class="row" ${this.act((e) => { e.target.closest(".row").querySelector(".tick").classList.add("on"); setTimeout(() => this.call("todo", "update_item", { item: i.uid, status: "completed" }, id), 250); })}><span class="tick"></span><span class="tx">${esc(i.summary)}${i.description ? `<small>${esc(i.description)}</small>` : ""}</span></button>`).join("")}<form class="row"><input placeholder="Hinzufügen" aria-label="Zu ${esc(this.cfg.name || "Liste")} hinzufügen" enterkeyhint="done" autocomplete="off"></form></div>`;
+    const open = (this.items || []).filter((i) => i.status === "needs_action"), id = this.now || this.id;
+    return `${this.cfg.lists ? `<div class="seg lists">${this.lists.map((l) => `<button aria-pressed="${l.entity === id}" ${this.act(() => { this.pick = l.entity; this.items = null; this.start(); this.draw(); })}>${esc(l.name)}${+this.ha.states[l.entity]?.state > 0 ? `<u>${esc(this.ha.states[l.entity].state)}</u>` : ""}</button>`).join("")}</div>` : ""}<div class="list">${open.map((i) => `<button class="row" ${this.act((e) => { e.target.closest(".row").querySelector(".tick").classList.add("on"); setTimeout(() => this.call("todo", "update_item", { item: i.uid, status: "completed" }, id), 250); })}><span class="tick"></span><span class="tx">${esc(i.summary)}${i.description ? `<small>${esc(i.description)}</small>` : ""}</span></button>`).join("")}<form class="row"><input placeholder="Hinzufügen" aria-label="Zu ${esc(this.cfg.name || "Liste")} hinzufügen" enterkeyhint="done" autocomplete="off"></form></div>`;
   }
-  after() { const f = this.box.querySelector("form"); if (f) f.onsubmit = (e) => { e.preventDefault(); const i = f.querySelector("input"), t = i.value.trim(); if (t) { i.value = ""; this.call("todo", "add_item", { item: t }, this.cfg.entity); } }; }
+  after() { const f = this.box.querySelector("form"); if (f) f.onsubmit = (e) => { e.preventDefault(); const i = f.querySelector("input"), t = i.value.trim(); if (t) { i.value = ""; this.call("todo", "add_item", { item: t }, this.now || this.id); } }; }
 }
 // ---------- Wetter ----------
 class Weather extends Card {
@@ -293,7 +305,8 @@ class Chart extends Card {
     $("#n").textContent = s ? (t.hours ? `${dayName(s.t)}, ${clock(s.t)} Uhr` : new Date(s.t).toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })) : !this.pts ? "" : !p.length ? "Noch keine Werte" : only ? dayName(only.t) : t.hours ? `Schnitt in ${t.hours} Stunden` : `Schnitt in ${t.days || 14} Tagen${t.goal ? `, Ziel ${t.format === "dur" ? t.goal + " h" : nf(t.goal)}` : ""}`;
   }
   paint() {
-    const svg = this.shadowRoot.querySelector(".chart"); if (!svg) return; this.head(); const t = this.tab, P = this.pts || [], ys = P.map((x) => x.y).filter((y) => y != null), W = svg.clientWidth, H = +svg.getAttribute("height"); if (!W) return; svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.style.height = ys.length ? "" : "0"; if (!ys.length) { svg.innerHTML = ""; return; }
+    const svg = this.shadowRoot.querySelector(".chart"); if (!svg) return; this.head(); if (this.cfg.fill) { const k = svg.parentNode, free = this.clientHeight - (svg.getBoundingClientRect().top - k.getBoundingClientRect().top) / (parseFloat(getComputedStyle(this).getPropertyValue("--z")) || 1) - 16, h = Math.max(70, Math.floor(free)); if (Math.abs(h - svg.getAttribute("height")) > 1) svg.setAttribute("height", h); }
+    const t = this.tab, P = this.pts || [], ys = P.map((x) => x.y).filter((y) => y != null), W = svg.clientWidth, H = +svg.getAttribute("height"); if (!W) return; svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.style.height = ys.length ? "" : "0"; if (!ys.length) { svg.innerHTML = ""; return; }
     const bar = (t.style || "bar") === "bar", R = 34, B = 20, T = 6, top = Math.max(...ys, t.goal || 0), low = Math.min(...ys), nice = (x) => { const e = t.format === "dur" ? 1 : 10 ** Math.floor(Math.log10(x)); return (t.format === "dur" ? [2, 4, 6, 8, 10, 12, 16, 24] : [1, 1.2, 1.6, 2, 3, 4, 5, 6, 8, 10]).find((k) => x / e <= k) * e || x; };
     let y0 = 0, y1 = t.max ?? nice(top || 1); if (!bar && t.max === undefined) { const pad = Math.max((top - low) * 0.15, t.pad ?? Math.max(Math.abs(top) * 0.03, 0.5)), st = nice((top - low + 2 * pad) / 2); y0 = Math.max(0, Math.floor((low - pad) / st) * st); y1 = y0 + 2 * st; if (y1 < top) { y1 = y0 + 3 * st; } }
     const n = P.length, x = (i) => (bar ? (i + 0.5) / n : n < 2 ? 0.5 : i / (n - 1)) * (W - R), y = (v) => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B), color = col(t.color), lab = (v) => t.format === "dur" ? nf(v, v % 1 ? 1 : 0) + " h" : v >= 1e4 ? nf(v / 1e3) + "k" : nf(v, t.pad ? t.digits : v % 1 ? 1 : 0);
@@ -315,7 +328,7 @@ class Chart extends Card {
 class Pick extends Card {
   check(c) { if (!c.entity) throw new Error("entity fehlt"); }
   watch() { return [this.cfg.entity]; }
-  view() { const s = this.ha.states[this.cfg.entity]; return `<div class="seg solo">${(s?.attributes.options || []).map((o) => `<button aria-pressed="${o === s.state}" ${this.act(() => this.call("input_select", "select_option", { option: o }, this.cfg.entity))}>${esc(o)}</button>`).join("")}</div>`; }
+  view() { const s = this.ha.states[this.cfg.entity], w = this.cfg.values; return `<div class="seg solo ${w ? "rich" : ""}">${(s?.attributes.options || []).map((o) => `<button aria-pressed="${o === s.state}" ${this.act(() => this.call("input_select", "select_option", { option: o }, this.cfg.entity))}>${esc(o)}${w?.[o] ? `<b>${small(this.v(w[o]))}</b>` : ""}</button>`).join("")}</div>`; }
 }
 // ---------- Karte mit beschrifteten Nadeln ----------
 let GL; const GLCSS = new CSSStyleSheet();
@@ -324,11 +337,11 @@ class Pins extends Card {
   constructor() { super(); this.shadowRoot.adoptedStyleSheets = [GLCSS, SHEET]; this.marks = new Map(); }
   check(c) { if (!c.pins) throw new Error("pins fehlt"); }
   watch() { return [this.cfg.me].filter(Boolean); }
-  stop() { this.map?.remove(); this.map = this.making = this.style = null; this.marks.clear(); this.meMark = null; this.fitted = false; }
+  stop() { this.map?.remove(); this.map = this.making = this.style = null; this.marks.clear(); this.meMark = null; this.fitted = this.touched = false; }
   get list() { const p = this.v(this.cfg.pins); return Array.isArray(p) ? p.filter((x) => Number.isFinite(x?.lat) && Number.isFinite(x?.lon)) : []; }
   get dark() { return !!this.ha.themes?.darkMode; }
   gone() { return !!this.cfg.hide_empty && !this.list.length; }
-  view() { return `<section class="card map" style="height:${this.cfg.height || 360}px"><div class="gl"></div><div class="slot"></div></section>`; }
+  view() { return `<section class="card map" style="height:${this.cfg.height === "fill" ? "100%" : (this.cfg.height || 360) + "px"}"><div class="gl"></div><div class="slot"></div></section>`; }
   after() { this.make(); this.place(); this.foot(); }
   async look() {
     const d = this.dark, plain = { version: 8, sources: { land: { type: "geojson", data: BASE + "vendor/basemap.json" } }, layers: [{ id: "sea", type: "background", paint: { "background-color": d ? "#0b1a26" : "#BFDDF2" } }, { id: "land", type: "fill", source: "land", paint: { "fill-color": d ? "#1b1f23" : "#EEF1EA" } }, { id: "edge", type: "line", source: "land", paint: { "line-color": d ? "#39424a" : "#B9C2B4", "line-width": 1 } }] };
@@ -344,6 +357,8 @@ class Pins extends Card {
       this.map.addControl(new lib.AttributionControl({ compact: true, customAttribution: this.cfg.credit }), "top-right"); this.map.touchZoomRotate.disableRotation();
       const shut = () => { const a = el.querySelector(".maplibregl-ctrl-attrib"); a?.classList.remove("maplibregl-compact-show"); a?.removeAttribute("open"); }; shut(); this.map.once("load", shut);
       this.map.on("move", () => { this.tick ||= requestAnimationFrame(() => { this.tick = 0; this.crowd(); }); });
+      for (const e of ["dragstart", "zoomstart"]) this.map.on(e, (x) => { if (x.originalEvent) this.touched = true; });
+      this.map.on("resize", () => { if (!this.touched) { this.fitted = false; clearTimeout(this.later); this.later = setTimeout(() => this.place(), 120); } });
       this.map.on("click", () => { if (this.sel) { this.sel = null; this.place(); this.foot(); } });
       this.place();
     } catch (e) { console.warn("[Ioniq-Karte]", e); const el = this.box.querySelector(".gl"); if (el) el.innerHTML = `<p class="empty">Karte nicht verfügbar</p>`; }
@@ -394,6 +409,75 @@ class Player extends Card {
     return `<section class="card" style="padding:.75rem"><div class="play">${a.entity_picture ? `<img src="${esc(this.ha.hassUrl(a.entity_picture))}" alt="">` : ""}<div class="tx" ${this.act(id)}><b>${esc(a.media_title)}</b><small>${esc(a.media_artist || "")}</small></div><button ${this.act(f("media_previous_track"))} aria-label="Zurück">${icon("skip-back")}</button><button ${this.act(f(on ? "media_pause" : "media_play"))} aria-label="${on ? "Pause" : "Abspielen"}">${icon(on ? "pause" : "play")}</button><button ${this.act(f("media_next_track"))} aria-label="Weiter">${icon("skip-forward")}</button></div></section>`;
   }
 }
+// ---------- Kopf der Tafel: Uhr und Wetter ----------
+class Top extends Weather {
+  static kind = "daily";
+  start() {
+    super.start(); clearInterval(this.tic); this.tic = setInterval(() => this.draw(), 5e3);
+    this.sub2 = this.ha.connection.subscribeMessage((m) => { this.hours = m.forecast || []; this.draw(); }, { type: "weather/subscribe_forecast", forecast_type: "hourly", entity_id: this.cfg.entity }); this.sub2.catch(() => {});
+  }
+  stop() { super.stop(); clearInterval(this.tic); this.sub2?.then((u) => u()).catch(() => {}); this.sub2 = null; }
+  view() {
+    const c = this.cfg, s = this.ha.states[c.entity], own = parseFloat(this.v(c.temp)), n = new Date(), l = (this.fc || []).filter((f) => new Date(f.datetime) >= midnight(1)).slice(0, c.days || 4);
+    return `<div class="topbar"><div class="clk"><b>${clock(n)}</b><span>${n.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" })}</span></div>${s ? tag(this.act(c.tap), "wx press", `<span class="sym">${sky(s.state, this.night(Date.now()))}</span><b>${nf(Number.isNaN(own) ? s.attributes.temperature : own)}°</b><span><strong>${esc(this.ha.formatEntityState?.(s) || s.state)}</strong><small>${esc(Now.prototype.summary.call({ fc: this.hours }))}</small></span>`) : ""}
+    ${l.length ? `<div class="fore">${l.map((f) => `<div><span>${new Date(f.datetime).toLocaleDateString("de-DE", { weekday: "short" })}</span>${sky(f.condition)}<b>${nf(f.temperature)}°${f.templow == null ? "" : `<i>${nf(f.templow)}°</i>`}</b></div>`).join("")}</div>` : ""}</div>`;
+  }
+  after() { // langes Drücken auf die Uhr holt die Leisten von Home Assistant zurück
+    const k = this.box.querySelector(".clk"); if (!k) return; let t; k.onpointerdown = () => { t = setTimeout(() => dispatchEvent(new CustomEvent("ioniq-unlock")), 1200); }; k.onpointerup = k.onpointerleave = k.onpointercancel = () => clearTimeout(t); k.oncontextmenu = (e) => e.preventDefault();
+  }
+}
+// ---------- Tafel für ein Tablet an der Wand: füllt den Bildschirm, ohne Leisten ----------
+const make = async (c) => { if (c.type?.startsWith("custom:ioniq-")) { const e = document.createElement(c.type.slice(7)); e.setConfig(c); return e; } return (await window.loadCardHelpers()).createCardElement(c); };
+const WALL = { base: "", home: "", last: Date.now(), free: false }; // gilt für die ganze Seite, auch auf den Unterseiten der Tafel
+const kiosk = (on) => { // die Seitenleiste blendet Home Assistant selbst aus, die Kopfzeile nicht
+  dispatchEvent(new CustomEvent("hass-kiosk-mode", { detail: { enable: on } }));
+  const root = ["home-assistant-main", "ha-panel-lovelace", "hui-root"].reduce((e, t) => e?.shadowRoot?.querySelector(t), document.querySelector("home-assistant"))?.shadowRoot; if (!root) return;
+  let s = root.getElementById("ioniq-wall"); if (on && !s) { s = document.createElement("style"); s.id = "ioniq-wall"; s.textContent = ".header{display:none!important}hui-view-container{padding-top:0!important}#view,.edit-mode #view{min-height:100dvh!important;padding-top:0!important}"; root.append(s); } else if (!on) s?.remove();
+};
+const leaveWall = () => { if (WALL.base && !location.pathname.startsWith(WALL.base)) { kiosk(false); WALL.base = ""; } };
+addEventListener("pointerdown", () => { WALL.last = Date.now(); }, { passive: true, capture: true });
+addEventListener("ioniq-unlock", () => { WALL.free = !WALL.free; kiosk(!WALL.free); });
+addEventListener("location-changed", () => setTimeout(leaveWall, 50)); addEventListener("popstate", () => setTimeout(leaveWall, 50));
+setInterval(() => { // nach drei Minuten ohne Berührung zurück zur Übersicht
+  if (!WALL.base || WALL.free || document.hidden || Date.now() - WALL.last < 18e4 || location.pathname === WALL.home || !location.pathname.startsWith(WALL.base)) return;
+  history.pushState(null, "", WALL.home); dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+}, 15e3);
+class Board extends HTMLElement {
+  constructor() {
+    super(); this.attachShadow({ mode: "open" }).innerHTML = `<style>:host{display:block}.b{--ha-card-border-radius:1.15rem;box-sizing:border-box;height:var(--h,100dvh);padding:1rem 1.1rem 1.1rem;display:flex;flex-direction:column;gap:.9rem;overflow:hidden;background:var(--primary-background-color);transform-origin:0 0}
+    .cols{flex:1;min-height:0;display:grid;gap:1rem}.col{display:flex;flex-direction:column;gap:.65rem;min-width:0;min-height:0;overflow-y:auto;scrollbar-width:none;border-radius:1.15rem}.col>*{flex:none;height:auto}.col>.upto{flex:0 1 auto;overflow-y:auto;scrollbar-width:none;border-radius:1.15rem}.col>.grow{height:auto;flex:1 1 0;min-height:var(--min,9rem);overflow-y:auto;scrollbar-width:none;border-radius:1.15rem}.pair{display:flex;gap:.65rem}.pair>*{flex:1 1 0;min-width:0}
+    .night{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity 1.2s;z-index:9}.night.on{opacity:.75}
+    @media(max-width:56rem){.col>.upto{max-height:none!important}.b{height:auto;overflow:visible}.cols{grid-template-columns:1fr!important}.col{overflow:visible}.col>.grow{flex:none}}</style><div class="b"><div class="tops"></div><div class="cols"></div></div><div class="night"></div>`;
+    this.kids = [];
+  }
+  setConfig(cfg) { if (!Array.isArray(cfg.columns)) throw new Error("columns fehlt"); this.cfg = cfg; this.build(); }
+  async build() {
+    const turn = this.turn = (this.turn || 0) + 1, $ = (q) => this.shadowRoot.querySelector(q), kids = [], put = async (box, c) => {
+      if (Array.isArray(c)) { const d = document.createElement("div"); d.className = "pair"; for (const x of c) await put(d, x); box.append(d); return; }
+      const { grow, min, upto, ...rest } = c, e = await make(rest); if (grow) { e.classList.add("grow"); if (min) e.style.setProperty("--min", min); } if (upto) { e.classList.add("upto"); e.style.maxHeight = upto; } kids.push(e); box.append(e);
+    }, tops = document.createElement("div"), cols = document.createElement("div");
+    tops.className = "tops"; tops.style.cssText = "display:grid;gap:.6rem"; cols.className = "cols"; cols.style.gridTemplateColumns = this.cfg.columns.map((c) => `minmax(0,${c.width || 1}fr)`).join(" ");
+    for (const c of this.cfg.top || []) await put(tops, c);
+    for (const c of this.cfg.columns) { const d = document.createElement("div"); d.className = "col"; for (const x of c.cards) await put(d, x); cols.append(d); }
+    if (turn !== this.turn) return; this.kids = kids; $(".tops").replaceWith(tops); $(".cols").replaceWith(cols); if (this.ha) for (const k of kids) k.hass = this.ha; this.fit();
+  }
+  set hass(h) { const first = !this.ha; this.ha = h; for (const k of this.kids) k.hass = h; if (first && this.isConnected) this.mount(); }
+  get wall() { return this.cfg.kiosk === true || this.cfg.kiosk !== false && this.ha && !this.ha.user?.is_admin; }
+  connectedCallback() { if (this.ha) this.mount(); this.fits = () => this.fit(); addEventListener("resize", this.fits); this.fit(); }
+  disconnectedCallback() { removeEventListener("resize", this.fits); clearInterval(this.dusk); document.removeEventListener("visibilitychange", this.wake); this.lock?.then((l) => l?.release()).catch(() => {}); this.lock = null; setTimeout(leaveWall, 50); }
+  mount() {
+    if (!this.wall) return;
+    WALL.home = location.pathname; WALL.base = "/" + location.pathname.split("/")[1]; if (!WALL.free) kiosk(true);
+    this.wake = () => { if (!document.hidden && this.cfg.awake !== false && navigator.wakeLock) this.lock = navigator.wakeLock.request("screen").catch(() => null); }; this.wake(); document.addEventListener("visibilitychange", this.wake);
+    clearInterval(this.dusk); const [a, b] = this.cfg.night || [23, 6], n = this.shadowRoot.querySelector(".night"), dim = () => { const h = new Date().getHours(); n.classList.toggle("on", (a > b ? h >= a || h < b : h >= a && h < b) && Date.now() - WALL.last > 6e4); }; dim(); this.dusk = setInterval(dim, 5e3); this.onpointerdown = () => n.classList.remove("on");
+    for (const t of [60, 400, 1500]) setTimeout(() => this.fit(), t);
+  }
+  fit() { // genau so hoch wie der sichtbare Rest, Schrift passend zur Größe des Bildschirms
+    const b = this.shadowRoot.querySelector(".b"); if (!b || !this.isConnected) return; const top = Math.max(0, this.getBoundingClientRect().top), w = innerWidth, h = innerHeight - top; if (w < 896) { b.style.zoom = ""; b.style.removeProperty("--h"); return; }
+    const z = Math.min(1.7, Math.max(0.68, Math.min(w / 1280, h / 780))); b.style.zoom = z; b.style.setProperty("--z", z); b.style.setProperty("--h", h / z + "px");
+  }
+  getCardSize() { return 12; }
+}
 // ---------- Leiste unten, nur auf schmalen Geräten ----------
 class Tabs extends Card {
   start() { this.stop(); this.go = () => this.draw(); addEventListener("location-changed", this.go); addEventListener("popstate", this.go); this.mq = matchMedia("(min-width:870px)"); this.mq.onchange = this.go; }
@@ -402,6 +486,6 @@ class Tabs extends Card {
   view() { const p = location.pathname; return `<nav aria-label="Bereiche">${this.cfg.items.map((i) => `<button ${this.act(i.path)} ${p.startsWith(i.match || i.path) ? 'aria-current="page"' : ""}>${icon(i.icon)}<span>${esc(i.name)}</span></button>`).join("")}</nav>`; }
 }
 
-const ALL = { title: [Title, "Titel"], hero: [Hero, "Ring mit Fakten"], stat: [Stat, "Große Zahl"], trio: [Trio, "Drei Zahlen"], hint: [Hint, "Hinweis"], text: [Text, "Kleingedrucktes"], buttons: [Buttons, "Knöpfe"], list: [List, "Liste"], agenda: [Agenda, "Termine"], todo: [Todo, "Aufgabenliste"], now: [Now, "Wetter jetzt"], days: [Days, "Wetter nächste Tage"], chart: [Chart, "Verlauf"], pick: [Pick, "Auswahl"], map: [Pins, "Karte mit Nadeln"], player: [Player, "Musik"], tabs: [Tabs, "Leiste unten"] };
+const ALL = { title: [Title, "Titel"], hero: [Hero, "Ring mit Fakten"], stat: [Stat, "Große Zahl"], trio: [Trio, "Drei Zahlen"], hint: [Hint, "Hinweis"], text: [Text, "Kleingedrucktes"], buttons: [Buttons, "Knöpfe"], list: [List, "Liste"], agenda: [Agenda, "Termine"], todo: [Todo, "Aufgabenliste"], now: [Now, "Wetter jetzt"], days: [Days, "Wetter nächste Tage"], chart: [Chart, "Verlauf"], pick: [Pick, "Auswahl"], map: [Pins, "Karte mit Nadeln"], player: [Player, "Musik"], tabs: [Tabs, "Leiste unten"], top: [Top, "Uhr und Wetter"], board: [Board, "Tafel fürs Tablet"] };
 window.customCards ||= [];
 for (const [k, [cls, name]] of Object.entries(ALL)) { if (!customElements.get("ioniq-" + k)) { customElements.define("ioniq-" + k, cls); window.customCards.push({ type: "ioniq-" + k, name: "Ioniq: " + name, description: "Karte im Stil der Ioniq-App", preview: false }); } }

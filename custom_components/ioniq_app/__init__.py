@@ -31,11 +31,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: IoniqEntry) -> bool:
         add_cards(hass)
     frontend.async_register_built_in_panel(
         hass, "iframe", sidebar_title="Ioniq", sidebar_icon="mdi:car-electric", frontend_url_path="ioniq-app",
-        config={"url": f"/ioniq/?v={VERSION}"}, update=True)
+        config={"url": f"/ioniq/?v={VERSION}"}, require_admin=hub.access.active, update=True)
     await add_theme(hass)
     await add_sentences(hass)
     await hub.refresh()
     hub.start(entry)
+    await hub.access.apply()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

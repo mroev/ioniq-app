@@ -17,6 +17,7 @@ const dur = (m) => { m = Math.max(0, Math.round(m)); return m < 60 ? `${m} min` 
 const ago = (m) => (m == null ? "" : m < 2 ? "gerade eben" : m < 90 ? `vor ${m} min` : m < 2880 ? `vor ${Math.round(m / 60)} Stunden` : `vor ${Math.round(m / 1440)} Tagen`);
 const I = (p, f) => `<svg viewBox="0 0 24 24" fill="${f ? "currentColor" : "none"}" stroke="${f ? "none" : "currentColor"}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const ic = {
+  user: I('<circle cx="9" cy="8" r="3.5"/><path d="M2.500 20a6.500 6.500 0 0 1 13 0M16 4.800a3.500 3.500 0 0 1 0 6.400M18.500 14.500a6.500 6.500 0 0 1 3 5.500"/>'),
   car: I('<path d="M4 16v2M20 16v2M3 13l2-6a3 3 0 0 1 3-2h8a3 3 0 0 1 3 2l2 6v4H3zM3 13h18M7 15h.01M17 15h.01"/>'), route: I('<circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H15a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h6.5"/>'),
   bolt: I('<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>', 1), more: I('<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'), go: I('<path d="m9 5 7 7-7 7"/>'), x: I('<path d="M6 6l12 12M18 6 6 18"/>'),
   lock: I('<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'), road: I('<path d="M7 3 4 21M17 3l3 18M12 4v3M12 11v3M12 18v3"/>'), search: I('<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>'), home: I('<path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/>'),
@@ -711,7 +712,7 @@ function vMehr() {
   put(`<h1>Mehr</h1><h2>Planen</h2><div class="list">${r(ic.route, "#0A84FF", "Tempo und Reserve", `${s.plan.cruise_kmh} km/h`, "plan")}${r(ic.bolt, "#1E8E3E", "Betreiber", esc(s.plan.prefer.join(", ") || "alle"), "cpo")}${r(ic.leaf, "#00857E", "Verbrauch", s.consumption.mode === "auto" ? `lernt, ${nf(S.settings.learned[1])} km` : nf(s.consumption.manual_factor * 100) + " %", "use")}${r(ic.pin, "#C54F00", "Orte", s.places.length, "places")}${r(ic.cal, "#9A3FC8", "Termine", s.agenda.on ? "an" : "aus", "agenda")}</div>
   <h2>Auto</h2><div class="list">${r(ic.car, "#5856D6", "Fahrzeug", nf(s.car.usable_kwh, 1) + " kWh", "car")}${r(ic.doc, "#00857E", "Leasing", s.leasing.start ? nf(s.leasing.km_per_year) + " km/Jahr" : "eintragen", "leasing")}${r(ic.euro, "#E0204A", "Strompreise", "", "tariffs")}</div>
   <h2>Mitteilungen und Dienste</h2><div class="list">${r(ic.bell, "#FF3B30", "Mitteilungen", esc(ph?.name || "Handy wählen"), "notify")}${r(ic.key, "#6E6E73", "TomTom", s.tomtom_key ? "aktiv" : "aus", "tomtom")}${r(ic.fuel, "#C54F00", "Tankpreise", !s.fuel_key ? "aus" : S.settings.fuel.error ? "Fehler" : `${S.settings.fuel.count} Tankstellen`, "fuel")}${r(ic.check, "#9A3FC8", "Dienste prüfen", "", "check")}</div>
-  <h2>Home Assistant</h2><div class="list">${r(ic.link, "#1E8E3E", "Verbindungen", !s.guard.on ? "aus" : S.state?.links?.bad.length ? `<span class="orange">${S.state.links.bad.length} gestört</span>` : S.state?.links?.fine ? "alles läuft" : "", "guard")}${r(ic.box, "#5856D6", "Paket einspielen", "", "pack")}${r(ic.down, "#0A84FF", "Version", S.state?.update ? `<span class="blue">${esc(S.state.update)} ist da</span>` : esc(S.state?.version || ""), "update")}</div>
+  <h2>Home Assistant</h2><div class="list">${r(ic.link, "#1E8E3E", "Verbindungen", !s.guard.on ? "aus" : S.state?.links?.bad.length ? `<span class="orange">${S.state.links.bad.length} gestört</span>` : S.state?.links?.fine ? "alles läuft" : "", "guard")}${r(ic.user, "#00857E", "Benutzer", "", "access")}${r(ic.box, "#5856D6", "Paket einspielen", "", "pack")}${r(ic.down, "#0A84FF", "Version", S.state?.update ? `<span class="blue">${esc(S.state.update)} ist da</span>` : esc(S.state?.version || ""), "update")}</div>
   <p class="foot">Karte: OpenFreeMap, OpenMapTiles. Ladesäulen: MobiData BW (dl-de/by-2-0), NDW (CC0), OpenStreetMap${s.tomtom_key ? ", TomTom" : ""}. Wetter: Open-Meteo${s.fuel_key ? ", Tankerkönig (CC BY 4.0)" : ""}.</p>${embedded ? "" : `<button class="btn red" style="margin-top:1rem" data-do="logout">Abmelden</button>`}`);
 }
 const swi = (k, on, name, sub = "") => `<div class="row"><span class="tx">${name}${sub ? `<small>${sub}</small>` : ""}</span><button class="switch" role="switch" aria-checked="${on}" aria-label="${name}" data-do="sw" data-arg="${k}"></button></div>`;
@@ -737,7 +738,25 @@ function setSheet(k) {
   if (EXTRA[k]) return EXTRA[k]();
   sheet(...F[k]()); S.sheet = k;
 }
-const EXTRA = { guard: () => guardSheet(), pack: () => packSheet(), update: () => updateSheet() };
+const EXTRA = { guard: () => guardSheet(), pack: () => packSheet(), update: () => updateSheet(), access: () => accessSheet() };
+
+// ---------- Benutzer ----------
+function accessSheet() { sheet("Benutzer", loading()); run(async () => { S.acc = await api("access"); if (!$("#sheet").hidden) accessList(); }); }
+const sees = (w) => [...S.acc.areas.filter((a) => w.areas.includes(a.id)).map((a) => a.name), w.lists.length ? `${w.lists.length} ${w.lists.length === 1 ? "Liste" : "Listen"}` : "", w.calendars.length ? `${w.calendars.length} Kalender` : ""].filter(Boolean).join(", ");
+function accessList() {
+  sheet("Benutzer", `<p class="note" style="margin:0 .25rem .75rem">Lege fest, wer was sieht. Alles andere fehlt dann auch in der Suche, im Verlauf und beim Assistenten.</p>${S.acc.trouble ? `<div class="warnbox" style="margin:0 0 .75rem">${esc(S.acc.trouble)}</div>` : ""}<div class="list">${S.acc.users.map((u) => u.owner ? `<div class="row"><span class="tx">${esc(u.name)}<small>Besitzer, sieht alles</small></span></div>` : `<button class="row" data-do="acc" data-arg="${esc(u.id)}"><span class="tx">${esc(u.name)}<small>${u.limited ? esc(sees(u.wish) || "sieht noch nichts") : u.admin ? "Verwalter, sieht alles" : "sieht alles"}</small></span><span class="go">${ic.go}</span></button>`).join("")}</div><p class="foot">Neue Benutzer legst du in Home Assistant unter Einstellungen, Personen an.</p>`);
+}
+function accessOne(id) {
+  const u = S.acc.users.find((x) => x.id === id), a = S.acc; S.wish = { id, on: u.limited, ...JSON.parse(JSON.stringify(u.wish || { areas: ["energy", "fuel", "weather"], lists: [], calendars: [], helpers: [], more: [], boards: [] })) }; const w = S.wish;
+  const one = (key, x) => `<div class="row"><span class="tx">${esc(x.name)}</span><button class="switch" role="switch" aria-checked="${w[key].includes(x.id)}" aria-label="${esc(x.name)}" data-do="acct" data-arg="${key},${esc(x.id)}"></button></div>`, block = (title, key, rows) => rows.length ? `<h2>${title}</h2><div class="list">${rows.map((x) => one(key, x)).join("")}</div>` : "";
+  sheet(esc(u.name), `<div class="list"><div class="row"><span class="tx">Nur Ausgewähltes zeigen<small>${u.admin ? "Dabei verliert der Benutzer die Verwalterrechte" : "Sonst sieht dieser Benutzer alles"}</small></span><button class="switch" role="switch" aria-checked="${w.on}" aria-label="Nur Ausgewähltes zeigen" data-do="acct" data-arg="on"></button></div></div>
+  <div id="accmore" ${w.on ? "" : "hidden"}>${block("Bereiche", "areas", a.areas)}${block("Kalender", "calendars", a.calendars)}${block("Listen", "lists", a.lists)}${block("Seiten", "boards", a.boards)}${block("Auswahlfelder und Schalter", "helpers", a.helpers)}<p class="foot">Die zuerst eingeschaltete Seite ist die Startseite${w.boards[0] ? `, gerade „${esc(a.boards.find((b) => b.id === w.boards[0])?.name || w.boards[0])}“` : ""}. Offene Geräte zeigen Änderungen erst, wenn dort neu geladen wird.</p></div><button class="btn main" style="margin-top:1rem" data-do="accsave">Sichern</button>`);
+}
+function accessTurn(arg, btn) {
+  const w = S.wish, [key, id] = arg.split(/,(.*)/s), on = btn.getAttribute("aria-checked") !== "true"; btn.setAttribute("aria-checked", on);
+  if (key === "on") { w.on = on; $("#accmore").hidden = !on; } else w[key] = on ? [...w[key], id] : w[key].filter((x) => x !== id);
+}
+const accessSave = (_, btn) => run(async () => { const { id, on, ...wish } = S.wish; if (on && !wish.boards.length) throw new Error("Wähle mindestens eine Seite"); S.acc = await api("access", "PUT", { user: id, wish: on ? wish : null }); accessList(); toast(S.acc.trouble || "Gesichert"); }, btn);
 
 // ---------- Verbindungen, Update, Paket ----------
 function guardSheet(check) {
@@ -828,7 +847,7 @@ const ACT = {
   close: closeSheet, log: () => { S.view = "log"; show("laden"); }, home: () => { const h = host()?.document.querySelector("home-assistant").hass; if (h) go("/" + (h.userData?.default_panel || h.systemData?.default_panel || "home")); }, login, page: (p) => { closeSheet(); go(p); },
   agenda: agendaSheet, agendaone: (i) => agendaOne(+i), book: bookSheet, agendaroute: (i) => { const n = S.agenda.rows[i]; S.to = { lat: n.lat, lon: n.lon, name: n.place, sub: n.sub }; fresh(); S.via = []; S.back = false; S.when = n.start && n.leave * 1000 > Date.now() + 18e5 ? "arr" : "now"; if (S.when === "arr") S.time = local(n.start * 1000); closeSheet(); show("route"); },
   agendaskip: (i, b) => run(async () => { S.agenda = await api("agenda/ignore", "POST", { title: S.agenda.rows[i].title }); agendaPaint(); load(); toast("Ausgenommen"); }, b), agendaback: (i, b) => run(async () => { S.agenda = await api("agenda/ignore", "POST", { title: S.agenda.skipped[i].title, on: false }); agendaPaint(); load(); }, b),
-  guardcheck: () => guardSheet(true), updatecheck: () => updateSheet(true), install, packpick: (i, b) => { const r = S.pack.rows[i]; r.on = !r.on; b.setAttribute("aria-checked", r.on); }, packgo: (_, b) => run(packGo, b), packundo: () => run(packUndo), lease: leaseSheet, pick: (a) => pickSheet(a), dest: (a) => { S.which = "to"; setPlace(placeList()[a]); }, place: (a) => setPlace(placeList()[a]), hit: (a) => setPlace(S.hits[a]), me: () => { S.from = { me: true, name: "Mein Standort" }; fresh(); closeSheet(); vRoute(); },
+  acc: accessOne, acct: accessTurn, accsave: accessSave, guardcheck: () => guardSheet(true), updatecheck: () => updateSheet(true), install, packpick: (i, b) => { const r = S.pack.rows[i]; r.on = !r.on; b.setAttribute("aria-checked", r.on); }, packgo: (_, b) => run(packGo, b), packundo: () => run(packUndo), lease: leaseSheet, pick: (a) => pickSheet(a), dest: (a) => { S.which = "to"; setPlace(placeList()[a]); }, place: (a) => setPlace(placeList()[a]), hit: (a) => setPlace(S.hits[a]), me: () => { S.from = { me: true, name: "Mein Standort" }; fresh(); closeSheet(); vRoute(); },
   step: (a) => {
     const [k, n] = a.split(","), v = S[k] + +n;
     if (k === "goal") { S.goal = Math.max(20, Math.min(100, v)); $("#ctl output").textContent = S.goal + " %"; clearTimeout(S.gt); S.gt = setTimeout(() => run(async () => { await nearLoad(Date.now() - S.nearTs < 170000); if (here()) nearPaint(); }), 350); return; }
@@ -884,7 +903,7 @@ setInterval(tick, 30000); document.addEventListener("visibilitychange", () => { 
   const q = new URLSearchParams(location.search);
   if (q.get("code")) { const ok = q.get("state") === sessionStorage.getItem("ioniq_state"); history.replaceState(null, "", "/ioniq/"); try { if (ok) await grant({ grant_type: "authorization_code", code: q.get("code") }); } catch { /* unten folgt die Anmeldung */ } }
   const at = location.hash || host()?.location.hash || "", [tab, leaf] = at.slice(1).split("/"); S.tab = TABS.some((t) => t[0] === tab) ? tab : "auto"; put(loading()); // etwa /ioniq-app#mehr/fuel
-  await run(async () => { await load(); show(S.state.trip.active && !S.state.trip.quiet && !at ? "route" : S.tab); if (S.tab === "mehr" && /^(fuel|tomtom|notify|agenda|guard|pack|update)$/.test(leaf)) ACT.set(leaf); if (S.tab === "auto" && leaf === "termine") agendaSheet(); if (S.tab === "route" && leaf && !S.state.trip.active) await reopen(leaf); });
+  await run(async () => { await load(); show(S.state.trip.active && !S.state.trip.quiet && !at ? "route" : S.tab); if (S.tab === "mehr" && /^(fuel|tomtom|notify|agenda|guard|pack|update|access)$/.test(leaf)) ACT.set(leaf); if (S.tab === "auto" && leaf === "termine") agendaSheet(); if (S.tab === "route" && leaf && !S.state.trip.active) await reopen(leaf); });
   if (S.state) ask();
   if (!S.state && !document.body.dataset.out) { put(`<div class="load" style="min-height:60dvh">Keine Verbindung<button class="btn" style="max-width:14rem">Nochmal versuchen</button></div>`); $("#view button").onclick = () => location.reload(); }
 })();
