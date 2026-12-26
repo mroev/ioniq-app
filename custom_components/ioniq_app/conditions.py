@@ -4,17 +4,24 @@ from bisect import bisect_left
 
 from . import energy
 from .geo import interp
-from .providers import Weather, headwind
+from .meteo import Weather
+from .providers import headwind
 
 SMOOTH_M = 1300  # Das Geländemodell kennt keine Brücken und Einschnitte, deshalb zählt das Mittel über ein Stück Weg
+START_M = 2500   # auf diesen ersten Metern fällt der Aufschlag fürs Losfahren an
+COLD = ((0.0, 1.0),)
 
 
 class Conditions:
-    """Werte je Meter ab Start. marks und skies: Wetter an einzelnen Stellen, climbs: Höhen in Metern."""
+    """Werte je Meter ab Start. marks und skies: Wetter an einzelnen Stellen, spots und heights: Höhen in Metern, None, wo keine bekannt ist."""
 
     def __init__(self, marks, skies, spots=(), heights=()):
         self.marks, self.skies = list(marks), list(skies)
-        self.spots, self.heights = list(spots), smooth(spots, heights) if heights else []
+        known = [(s, h) for s, h in zip(spots, heights) if h is not None]
+        if len(known) < 3 or len(known) * 2 < len(spots):  # zu lückenhaft, dann lieber eben
+            known = []
+        self.spots = [s for s, _ in known]
+        self.heights = smooth(self.spots, [h for _, h in known])
 
     @classmethod
     def flat(cls, weather):
@@ -47,14 +54,15 @@ class Conditions:
 def smooth(spots, heights):
     """Gleitendes Mittel mit abfallendem Gewicht, damit Ausreißer im Geländemodell keine Berge werden."""
     out, n = [], len(spots)
+    wide = max(SMOOTH_M, 1.9 * (spots[-1] - spots[0]) / (n - 1)) if n > 1 else SMOOTH_M  # auf langen Strecken liegen die Punkte weiter auseinander
     lo = 0
     for i in range(n):
-        while spots[i] - spots[lo] > SMOOTH_M:
+        while spots[i] - spots[lo] > wide:
             lo += 1
         total = weight = 0.0
         k = lo
-        while k < n and spots[k] - spots[i] <= SMOOTH_M:
-            w = 1 - abs(spots[k] - spots[i]) / (SMOOTH_M * 1.05)
+        while k < n and spots[k] - spots[i] <= wide:
+            w = 1 - abs(spots[k] - spots[i]) / (wide * 1.05)
             total += w * heights[k]
             weight += w
             k += 1
@@ -62,10 +70,11 @@ def smooth(spots, heights):
     return out
 
 
-def profile(route, veh, around, where=None, extra=1.0):
+def profile(route, veh, around, where=None, starts=COLD):
     """Kumulierte kWh je Punkt der Strecke.
 
-    around: Conditions oder ein Wetter für alles. where: rechnet Meter dieser Strecke in Meter der Strecke um, zu der around gehört."""
+    around: Conditions oder ein Wetter für alles. where: rechnet Meter dieser Strecke in Meter der Strecke um, zu der around gehört.
+    starts: jedes Losfahren als (Meter, wie weit ausgekühlt). Am Anfang steht das Auto kalt da, wenn nichts anderes bekannt ist."""
     around = Conditions.flat(around)
     where = where or (lambda s: s)
     out, pts, cum = [0.0], route.points, route.cum
@@ -84,10 +93,12 @@ def profile(route, veh, around, where=None, extra=1.0):
         if hilly:
             nxt = around.height(where(cum[i + 1]))
             climb, level = nxt - level, nxt
-        out.append(out[-1] + extra * energy.segment_kwh(veh, cum[i + 1] - cum[i], v, sky.temp, hw, sky.rain, climb))
-    # Kaltstart: Innenraum und Akku aufheizen
-    warm = 0.35 * max(0.0, min(1.0, (15 - around.sky(0.0).temp) / 15)) * veh.factor
-    return [e + warm * min(1.0, cum[i] / 4000) for i, e in enumerate(out)]
+        out.append(out[-1] + energy.segment_kwh(veh, cum[i + 1] - cum[i], v, sky.temp, hw, sky.rain, climb))
+    for begin, cold in starts:
+        need = energy.start_kwh(around.sky(where(begin)).temp) * veh.start * cold
+        if need > 0:
+            out = [e + need * max(0.0, min(1.0, (s - begin) / START_M)) for s, e in zip(cum, out)]
+    return out
 
 
 def anchored(pairs):

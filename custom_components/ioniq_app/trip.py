@@ -93,6 +93,9 @@ class Trip(Scout, Sense):
         if model >= 4:
             km = max(1.0, (t["km0"] + t["s"]) / 1000) * min(1.0, model / max(model, self.model(t["s"])))
             self.car.add_drive(t["started"], self.clock(), km, real, model, t["plan"]["weather"]["temp"], t["dest"].get("name") or "Ziel")
+        load = (t["plan"].get("wish") or {}).get("load")
+        if load:  # mit Dachbox oder Rädern: Das muss auch wissen, wer aus der Fahrt lernt
+            self.store.put("loads", [*self.store.get("loads", []), [t["started"], self.clock(), load]][-40:])
         self.store.put("last_trip", {"dest": t["dest"], "ended": self.clock(), "text": text, "arrived": arrived, "events": t["events"][-12:]})
         self.t, self._trail, self._again = None, (), self.clock() + 300
         self.save()

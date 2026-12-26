@@ -65,7 +65,7 @@ SENSORS = (
 async def async_setup_entry(hass, entry, async_add_entities):
     hub = entry.runtime_data
     async_add_entities([*(IoniqSensor(hub, entry.entry_id, *row) for row in SENSORS), *(PriceSensor(hub, entry.entry_id, k, n, home) for home in (False, True) for k, n in KINDS.items()),
-                        StationSensor(hub, entry.entry_id), StationSensor(hub, entry.entry_id, True), ChargerPriceSensor(hub, entry.entry_id), ChargerSensor(hub, entry.entry_id), LeaveSensor(hub, entry.entry_id),
+                        UsageSensor(hub, entry.entry_id), StationSensor(hub, entry.entry_id), StationSensor(hub, entry.entry_id, True), ChargerPriceSensor(hub, entry.entry_id), ChargerSensor(hub, entry.entry_id), LeaveSensor(hub, entry.entry_id),
                         LinkSensor(hub, entry.entry_id), OfferSensor(hub, entry.entry_id), *(TargetSensor(hub, entry.entry_id, *row) for row in TARGETS)])
 
 
@@ -81,6 +81,20 @@ class IoniqSensor(IoniqEntity, SensorEntity):
     @property
     def native_value(self):
         return self._value(self.hub)
+
+
+class UsageSensor(IoniqSensor):
+    """Verbrauch im Alltag beim Wetter von jetzt, gelernt aus den eigenen Fahrten."""
+
+    _unrecorded_attributes = frozenset({"fahren", "losfahren", "stand", "autobahn", "fahrten"})
+
+    def __init__(self, hub, entry_id):
+        super().__init__(hub, entry_id, "per100_daily", "Verbrauch Alltag", usage("mixed"), "kWh/100km", None, M, "mdi:leaf-circle-outline", 1)
+
+    @property
+    def extra_state_attributes(self):
+        u = self.hub.car.consumption()
+        return {"fahren": u["parts"]["drive"], "losfahren": u["parts"]["start"], "stand": u["parts"]["stand"], "autobahn": u["motorway"], "fahrten": u["trips"]}
 
 
 class PriceSensor(IoniqSensor):

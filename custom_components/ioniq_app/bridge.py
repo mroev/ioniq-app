@@ -3,6 +3,8 @@
 import asyncio
 import datetime as dt
 import logging
+import re
+import time
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -15,6 +17,12 @@ from homeassistant.util import slugify
 LOG = logging.getLogger(__name__)
 # Werte, die die Companion App über Android Auto direkt aus dem Auto liest
 CAR_DOMAINS = ("pleos_vehicle_data", "kia_uvo")
+# Wetterstationen im Garten. Von anderen Fühlern zählt nur, was nach draußen klingt
+STATIONS = {"weathercloud", "ecowitt", "netatmo", "weatherflow", "weatherflow_cloud", "ambient_station", "ambient_network", "davis_vantage", "weatherlink", "wunderground", "opensensemap"}
+OUTDOOR = re.compile(r"outdoor|outside|außen|aussen|draußen|draussen|garten|garden|balkon|terrasse|carport|wetterstation|weather")
+INDOOR = re.compile(r"indoor|inside|innen|dew|taupunkt|chill|feel|gefühlt|heat ?index|hitze|apparent|soil|boden|erde|pool|wasser|water|vorlauf|rücklauf|außengerät|cpu|kammer|channel|kanal")
+WIND = {"m/s": 1.0, "km/h": 1 / 3.6, "mph": 0.44704, "kn": 0.51444, "ft/s": 0.3048}
+BARE = re.compile(r"[\s_:-]*(outdoor|outside|außen)?[\s_-]*temperatur\w*$", re.I)
 AUTO_KEYS = ("car_battery", "car_range_remaining", "car_odometer", "car_charging_status", "car_speed", "android_auto")
 
 
@@ -27,6 +35,7 @@ class Bridge:
         self.hass = hass
         self._booted = not hass.is_running
         self._first = {}
+        self._sky = 0.0, {}
 
     def restored(self, entity_id, ts):
         """Nach einem Neustart stellt HA alte Handywerte mit frischem Zeitstempel wieder her. Echt ist erst die nächste Meldung."""
@@ -104,6 +113,43 @@ class Bridge:
                         phone["auto"][key] = e.entity_id
             out.append(phone)
         return sorted(out, key=lambda p: p["name"].lower())
+
+    def thermometers(self):
+        """Wo in Home Assistant die Außentemperatur steht: zuerst die eigene Wetterstation, dann andere Fühler draußen, dann das Wetter."""
+        entities, out = er.async_get(self.hass), []
+        for s in self.hass.states.async_all("sensor"):
+            if s.attributes.get("device_class") != "temperature":
+                continue
+            e, words = entities.async_get(s.entity_id), f"{s.name} {s.entity_id}".lower().replace("_", " ")
+            if INDOOR.search(words) or e and e.platform in (*CAR_DOMAINS, "ioniq_app"):
+                continue
+            station = bool(e) and e.platform in STATIONS
+            if station or OUTDOOR.search(words):
+                out.append({"id": s.entity_id, "name": BARE.sub("", s.name) or s.name, "weather": False, "rank": 0 if station else 1})
+        out += [{"id": s.entity_id, "name": s.name, "weather": True, "rank": 2} for s in self.hass.states.async_all("weather")]
+        return sorted(out, key=lambda t: (t["rank"], t["name"].lower()))
+
+    async def forecast(self):
+        """Stündliche Vorhersage aus Home Assistant: {Zeitstempel: (Temperatur in °C, Wind in m/s, woher, Regen in mm)}. Leer, wenn es keine gibt."""
+        now = time.time()
+        if now - self._sky[0] < 3600:
+            return self._sky[1]
+        rows = {}
+        for s in self.hass.states.async_all("weather"):
+            try:
+                got = await self.hass.services.async_call("weather", "get_forecasts", {"entity_id": s.entity_id, "type": "hourly"}, blocking=True, return_response=True)
+            except (HomeAssistantError, ValueError) as err:
+                LOG.info("Vorhersage %s: %s", s.entity_id, err)
+                continue
+            heat, speed = "F" in str(s.attributes.get("temperature_unit")), WIND.get(s.attributes.get("wind_speed_unit"), 1 / 3.6)
+            for f in ((got or {}).get(s.entity_id) or {}).get("forecast") or []:
+                if f.get("temperature") is not None:
+                    t = (float(f["temperature"]) - 32) / 1.8 if heat else float(f["temperature"])
+                    rows[dt.datetime.fromisoformat(f["datetime"]).timestamp()] = t, float(f.get("wind_speed") or 0) * speed, float(f.get("wind_bearing") or 0), float(f.get("precipitation") or 0)
+            if rows:
+                break
+        self._sky = now, rows
+        return rows
 
     def zones(self):
         """Eigene Zonen, ohne das Zuhause."""

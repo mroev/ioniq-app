@@ -24,16 +24,37 @@ def day_start(now, back=0):
     return int(dt.datetime(d.year, d.month, d.day, tzinfo=TZ).timestamp())
 
 
+def mend(store):
+    """Bis 1.7 las die App eine Meldung vom Auto, bevor alle Werte da waren: Der neue Akkustand steht im Verlauf neben Kilometern und Ort der Meldung davor.
+    Geht dadurch fast alles im Stand verloren und beim Fahren nichts, rücken sie eine Zeile zurück. Rückgabe: ob es so war."""
+    rows = store.rows("SELECT * FROM readings ORDER BY ts")
+    moved = [a | {k: b[k] for k in ("odo", "range", "charging", "plugged", "lat", "lon")} for a, b in zip(rows, rows[1:])] + rows[-1:]
+
+    def standing(rows):
+        return sum(a["soc"] - b["soc"] for a, b in zip(rows, rows[1:]) if a["soc"] > b["soc"] and a["odo"] is not None and b["odo"] is not None and b["odo"] - a["odo"] < 0.3)
+
+    lost = sum(max(0.0, a["soc"] - b["soc"]) for a, b in zip(rows, rows[1:]))
+    if lost < 3 or standing(rows) - standing(moved) < 0.3 * lost:
+        return False
+    for r in moved:
+        store.run("UPDATE readings SET odo=?, range=?, charging=?, plugged=?, lat=?, lon=? WHERE ts=?", (r["odo"], r["range"], r["charging"], r["plugged"], r["lat"], r["lon"], r["ts"]))
+    return True
+
+
 class Journal:
     def __init__(self, store, car, bridge, providers, clock=time.time):
         self.store, self.car, self.bridge, self.providers, self.clock = store, car, bridge, providers, clock
         self._names = 0.0  # vorher keine neuen Ortsnamen holen
         car.journal = self
-        if not store.get("journeys_v"):  # Verlauf aus der Zeit vor dem Fahrtenbuch
-            rows = store.rows("SELECT * FROM readings ORDER BY ts")
-            for last, now in zip(rows, rows[1:]):
-                self.feed(last, now, now["ts"])
-            store.put("journeys_v", 1)
+        known = store.get("journeys_v", 0)
+        if known < 2:
+            if mend(store) or not known:  # noch einmal aus dem Verlauf aufbauen, auch aus der Zeit vor dem Fahrtenbuch
+                store.run("DELETE FROM journeys")
+                store.drop("open_journey")
+                rows = store.rows("SELECT * FROM readings ORDER BY ts")
+                for last, now in zip(rows, rows[1:]):
+                    self.feed(last, now, now["ts"])
+            store.put("journeys_v", 2)
 
     def feed(self, last, s, ts):
         """Mit jeder neuen Meldung vom Auto: last und s sind zwei aufeinanderfolgende Stände."""
@@ -148,9 +169,12 @@ class Journal:
             months.setdefault(f"{d.year}-{d.month:02d}", []).append(r)
         monday = day_start(now, dt.datetime.fromtimestamp(now, TZ).weekday())
         first = day_start(now, dt.datetime.fromtimestamp(now, TZ).day - 1)
+        known = self.car.learner.factors()
+        want = lambda r: self.car.learner.want(r, known) if r["kwh"] is not None else None  # so viel wäre zu erwarten gewesen
         out = [{"id": r["id"], "start": r["start"], "end": r["end"], "km": round(r["km"], 1), "soc0": r["soc0"], "soc1": r["soc1"], "from": r["name0"] or "", "to": r["name1"] or "",
                 "euro": None if r["kwh"] is None else round(r["kwh"] * ct / 100, 2),
-                "per100": round(r["kwh"] / r["km"] * 100, 1) if r["kwh"] and r["km"] >= 12 and r["soc0"] - r["soc1"] >= 4 else None} for r in rows[:limit]]
+                "pct": None if r["kwh"] is None else round(r["soc0"] - r["soc1"], 1), "kwh": None if r["kwh"] is None else round(r["kwh"], 1), "want": want(r), "temp": r["temp"], "rest": r["rest"] if r["model"] else None,
+                "per100": round(r["kwh"] / r["km"] * 100, 1) if r["kwh"] and r["km"] >= 5 and r["soc0"] - r["soc1"] >= 2 else None} for r in rows[:limit]]
         return {"rows": out, "running": bool(self.store.get("open_journey")), "week": total([r for r in rows if r["end"] >= monday]) | {"km": self.week() or 0},
                 "month": total([r for r in rows if r["end"] >= first]) | {"km": self.month() or 0}, "all": total(rows), "ct": round(ct, 1),
                 "months": [{"key": k} | total(v) for k, v in sorted(months.items())][-12:]}

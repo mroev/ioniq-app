@@ -116,6 +116,11 @@ async def journeys(hub, _request, _rest, _body):
     return hub.journal.view()
 
 
+async def usage(hub, _request, _rest, _body):
+    """Was das Auto braucht und woher die App das weiß."""
+    return hub.car.usage()
+
+
 async def links(hub, _request, rest, body):
     if rest and rest[0] == "check":
         await hub.run(hub.guard, "Verbindungen", force=True)
@@ -168,7 +173,7 @@ async def settings_get(hub, _request, _rest, _body):
         out[key] = "gesetzt" if out[key] else ""
     cars = [{"id": k, "name": c["name"] or "Auto", "source": c["source"]} for k, c in hub.car.cars.items()]
     phones = [{"id": p["id"], "name": p["name"], "tracker": bool(p["tracker"]), "auto": "car_battery" in p["auto"]} for p in hub.bridge.phones()]
-    return {"settings": out, "catalog": prices.catalog(time.strftime("%Y-%m-%d")), "catalog_date": prices.AS_OF, "cars": cars, "phones": phones, "learned": hub.car.learned(), "events": hub.store.rows("SELECT * FROM events ORDER BY ts DESC LIMIT 40"), "fuel": hub.fuel.view()}
+    return {"settings": out, "catalog": prices.catalog(time.strftime("%Y-%m-%d")), "catalog_date": prices.AS_OF, "cars": cars, "phones": phones, "thermometers": [{"id": t["id"], "name": t["name"]} for t in hub.car.thermometers], "events": hub.store.rows("SELECT * FROM events ORDER BY ts DESC LIMIT 40"), "fuel": hub.fuel.view()}
 
 
 async def settings_put(hub, request, rest, body):
@@ -331,5 +336,5 @@ ROUTES = {
     ("GET", "state"): state, ("GET", "history"): history, ("GET", "charges"): charges, ("PATCH", "charges"): charges, ("GET", "settings"): settings_get,
     ("POST", "fresh"): fresh, ("PUT", "settings"): settings_put, ("GET", "search"): search, ("GET", "places"): recent, ("POST", "plan"): plan, ("GET", "plan"): plan_open, ("POST", "adjust"): adjust, ("GET", "advice"): advice, ("GET", "nearby"): nearby, ("GET", "pauses"): pauses, ("GET", "progress"): progress, ("GET", "crowd"): crowd, ("POST", "picked"): picked, ("GET", "trip"): trip_get,
     ("POST", "trip"): trip_post, ("POST", "test"): test, ("GET", "here"): here, ("GET", "chargers"): chargers, ("GET", "agenda"): agenda, ("POST", "agenda"): agenda,
-    ("GET", "access"): access_get, ("PUT", "access"): access_put, ("GET", "journeys"): journeys, ("GET", "links"): links, ("POST", "links"): links, ("GET", "update"): update, ("POST", "update"): update,
+    ("GET", "access"): access_get, ("PUT", "access"): access_put, ("GET", "journeys"): journeys, ("GET", "usage"): usage, ("GET", "links"): links, ("POST", "links"): links, ("GET", "update"): update, ("POST", "update"): update,
 }

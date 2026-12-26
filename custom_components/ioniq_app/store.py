@@ -16,6 +16,7 @@ DEFAULTS = {
         "ac_kw": 11,
         "device": "",
         "wake": True,
+        "thermometer": "",  # leer: selbst suchen
     },
     "plan": {
         "arrival_soc": 15,
@@ -79,7 +80,7 @@ CREATE TABLE IF NOT EXISTS charges(id INTEGER PRIMARY KEY, key TEXT UNIQUE, star
 CREATE TABLE IF NOT EXISTS drives(id INTEGER PRIMARY KEY, start INTEGER, end INTEGER, km REAL, kwh REAL, model REAL,
   temp REAL, name TEXT);
 CREATE TABLE IF NOT EXISTS journeys(id INTEGER PRIMARY KEY, start INTEGER, end INTEGER, km REAL, soc0 REAL, soc1 REAL, kwh REAL,
-  temp REAL, lat0 REAL, lon0 REAL, lat1 REAL, lon1 REAL, name0 TEXT, name1 TEXT, odo REAL);
+  temp REAL, lat0 REAL, lon0 REAL, lat1 REAL, lon1 REAL, name0 TEXT, name1 TEXT, odo REAL, model REAL, rest REAL, gap REAL, how TEXT);
 CREATE TABLE IF NOT EXISTS stations(id TEXT PRIMARY KEY, lat REAL, lon REAL, data TEXT, seen INTEGER);
 CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY, ts INTEGER, data TEXT);
 CREATE TABLE IF NOT EXISTS pause(spot TEXT PRIMARY KEY, ts INTEGER, data TEXT);
@@ -118,6 +119,10 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        have = {r["name"] for r in self.db.execute("PRAGMA table_info(journeys)")}
+        for name, kind in (("model", "REAL"), ("rest", "REAL"), ("gap", "REAL"), ("how", "TEXT")):  # seit 1.8, siehe learn.py
+            if name not in have:
+                self.db.execute(f"ALTER TABLE journeys ADD COLUMN {name} {kind}")
         if path != ":memory:":
             os.chmod(path, 0o600)
         saved = self.get("settings", {})
@@ -128,7 +133,11 @@ class Store:
         if self.get("settings_version", 1) < 3:
             # Seit 1.5 rechnet das Modell rund 3,5 % mehr Verbrauch. Was die App aus alten Fahrten gelernt hat, bezieht sich auf das alte
             self.db.execute("UPDATE drives SET model = model * 1.035")
-            self.put("settings_version", 3)
+        if self.get("settings_version", 1) < 4:
+            # Bis 1.7 lernte die App den Alltag aus Blöcken von 20 Prozentpunkten. Jetzt zählt jede Fahrt aus dem Fahrtenbuch einzeln
+            self.db.execute("DELETE FROM drives WHERE name = ''")
+            self.drop("open_drive")
+            self.put("settings_version", 4)
         self._settings = merge(DEFAULTS, saved)
 
     def close(self):

@@ -25,9 +25,10 @@ from urllib.parse import urlencode
 from . import energy, hours, opendata, prices
 from .conditions import Conditions, anchored, profile
 from .geo import at, cumulative, dist, encode, interp, project, simplify
+from .meteo import AHEAD_S, raster
 from .pause import SPOTS, WISHES, Pause
 from .providers import ProviderError, road_names
-from .search import NOTHING, SHORTEST, UNMET, along, optimise, thin
+from .search import NOTHING, UNMET, along, optimise, thin
 
 WEIGHT = {"fast": 0.4, "balanced": 3.5, "cheap": 12.0}  # Minuten, die ein Euro wert ist
 CORRIDOR_M = 4000
@@ -80,6 +81,7 @@ class Wish:
     pause: tuple = ()    # was es am Ladestopp geben soll: "wc", "food", "shop"
     heading: float = None  # Fahrtrichtung am Start, wenn das Auto schon rollt
     lead: float = 0.0    # so viele Meter hinter dem Start kommt keine Säule infrage: Bis der Fahrer es gelesen hat, ist er daran vorbei
+    cold: float = 1.0    # wie weit das Auto beim Losfahren ausgekühlt ist: 1 = ganz, 0 = es fährt gerade
 
     @property
     def points(self):
@@ -101,6 +103,7 @@ class Job:
     late: dict = field(default_factory=dict)    # Minuten, die eine Säule auf der echten Strecke mehr kostet als geschätzt
     tables: dict = field(default_factory=dict)  # Ladezeit je Leistung
     asked: float = 0.0   # gewünschte Reserve am Ziel, wenn ein bisschen weniger einen ganzen Stopp spart
+    doubt: float = 0.1   # so viel mehr Verbrauch ist auf dieser Fahrt noch gut möglich
 
     def __post_init__(self):
         self.sky = self.around.mean
@@ -205,6 +208,11 @@ class Found:
     liked: list
 
 
+def starts(wish, route, stays=None):
+    """Jedes Losfahren mit kaltem Auto für conditions.profile. stays: Minuten Aufenthalt je Etappenende, sonst die der Zwischenziele. Beim Schnellladen bleibt das Auto warm."""
+    return [(0.0, wish.cold), *((route.cum[i], energy.cooled(stay / 60)) for stay, i in zip([v["stay"] for v in wish.via] if stays is None else stays, route.legs) if stay)]
+
+
 def words(names):
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " und " + names[-1]
 
@@ -215,8 +223,9 @@ def clean(points):
 
 
 class Planner:
-    def __init__(self, store, providers, factor):
-        self.store, self.providers, self.factor = store, providers, factor
+    def __init__(self, store, providers, factor, start=lambda: 1.0, doubt=lambda: 0.1):
+        self.store, self.providers = store, providers
+        self.factor, self.start, self.doubt = factor, start, doubt  # was die App über den Verbrauch gelernt hat und wie sicher sie ist
         self.pause = Pause(store, providers)
         self.late = OrderedDict()  # Säule: (Kurs, Minuten Umweg, Zeit). Aus früheren Plänen, damit der nächste weniger Strecken holen muss
         self.memo = OrderedDict()  # Plan: (Vorschlag, Fund). Für den Ratgeber und für Ladeziele von Hand
@@ -227,16 +236,16 @@ class Planner:
         return getattr(self.providers.open, "crowd", None)
 
     def vehicle(self, extra=1.0, load=""):
-        return energy.Vehicle.from_settings(self.store.settings["car"], self.factor() * extra, load)
+        return energy.Vehicle.from_settings(self.store.settings["car"], self.factor() * extra, load, self.start())
 
-    def wish(self, start, dest, soc, *, via=(), arrival_soc=None, exclude=(), pin=(), extra=1.0, weather=None, now=None, only=(), strategy=None, cruise=None, load="", avoid=(), pause=(), heading=None, lead=0.0):
+    def wish(self, start, dest, soc, *, via=(), arrival_soc=None, exclude=(), pin=(), extra=1.0, weather=None, now=None, only=(), strategy=None, cruise=None, load="", avoid=(), pause=(), heading=None, lead=0.0, cold=1.0):
         """Angaben prüfen und mit den Einstellungen auffüllen."""
         p = self.store.settings["plan"]
         if not 1 <= soc <= 100:
             raise PlanError("Der Akkustand fehlt")
         w = Wish(start, dest, clean(via), float(soc), p["arrival_soc"] if arrival_soc is None else max(3, min(90, arrival_soc)), time.time() if now is None else now,
                  strategy if strategy in WEIGHT else p["strategy"], {x.split("@")[0] for x in exclude}, set(pin), tuple(only), extra, load if load in energy.LOADS else "", tuple(x for x in avoid if x in AVOID),
-                 max(80, min(170, cruise or p["cruise_kmh"])), weather, tuple(x for x in WISHES if x in pause), heading, lead)
+                 max(80, min(170, cruise or p["cruise_kmh"])), weather, tuple(x for x in WISHES if x in pause), heading, lead, cold)
         for a, b in zip(w.points, w.points[1:]):
             if dist(a, b) < 150:
                 raise PlanError("Start und Ziel liegen am selben Ort")
@@ -305,7 +314,7 @@ class Planner:
             if job is not main:
                 job.compare(first)
         lap("route")
-        warnings = [] if main.sky.known else ["Wetter nicht verfügbar, gerechnet mit 10 °C ohne Wind"]
+        warnings = [] if main.sky.known else [("So weit reicht keine Vorhersage" if wish.now > time.time() + AHEAD_S else "Wetterdienst nicht erreichbar") + f", gerechnet mit {main.sky.temp:.0f} °C" + (" ohne Wind" if main.sky.wind < 0.1 else " und Wind wie zu Hause")]
         if spurned:
             warnings.append(f"{words(spurned)} lassen sich nur mit TomTom-Schlüssel meiden")
         direct = wish.soc - main.kwh[-1] / main.veh.cap * 100
@@ -389,9 +398,9 @@ class Planner:
             m = route.metres
             count = max(3, min(12, math.ceil(m / SKY_M) + 1))
             marks = [m * (k + 0.5) / count for k in range(count)]
-            grid = [m * k / n for n in [max(2, min(400, math.ceil(m / 700)))] for k in range(n + 1)]
+            grid = raster(route.points, route.cum)
             spots = [at(route.points, route.cum, s) for s in marks]
-            heights = asyncio.create_task(self.providers.heights([at(route.points, route.cum, s) for s in grid]))
+            heights = asyncio.create_task(self.providers.heights([p for _, p in grid]))
             if wish.weather is not None:
                 skies = [wish.weather] * count
             else:
@@ -399,13 +408,13 @@ class Planner:
                 stays = [sum(v["stay"] for v, i in zip(wish.via, route.legs) if route.cum[i] <= s) for s in marks]
                 skies = await self.providers.skies(spots, [wish.now + interp(route.cum, route.secs, s) + 60 * (30 * max(0, math.ceil((s - rough) / 160_000)) + stay) for s, stay in zip(marks, stays)])
             try:
-                got = await heights
+                levels = await heights
             except ProviderError:
-                got = []
-            around = Conditions(marks, skies, grid, got) if got else Conditions(marks, skies)
+                levels = []
+            around = Conditions(marks, skies, [s for s, _ in grid], levels)
         veh = self.vehicle(wish.extra, wish.load)
-        kwh = await asyncio.to_thread(profile, route, veh, around)
-        return Job(wish, route, around, kwh, veh, self.store.settings, kind)
+        kwh = await asyncio.to_thread(profile, route, veh, around, starts=starts(wish, route))
+        return Job(wish, route, around, kwh, veh, self.store.settings, kind, doubt=self.doubt())
 
     async def _near(self, spot):
         """Säulen in Laufweite, auch langsame: fürs Laden während des Aufenthalts und am Ziel."""
@@ -462,7 +471,7 @@ class Planner:
                     route = old.route.paced(v)
                     if route is old.route:
                         break
-                    job = Job(wish, route, old.around, profile(route, old.veh, old.around), old.veh, old.settings, "slow")
+                    job = Job(wish, route, old.around, profile(route, old.veh, old.around, starts=starts(wish, route)), old.veh, old.settings, "slow", doubt=old.doubt)
                     if self._enough(job):
                         job.shape, job._usual, job.road = old.shape, old._usual, old.road
                         if best is None or route.secs[-1] < best.route.secs[-1]:
@@ -863,7 +872,7 @@ class Planner:
         if full.metres > pairs[-1][0] + 1:
             pairs.append((full.metres, job.route.metres))
         where = None if full is job.route or kwh is not None else anchored(pairs)
-        kwh = list(kwh if kwh is not None else job.kwh if where is None else profile(full, job.veh, job.around, where))
+        kwh = list(kwh if kwh is not None else job.kwh if where is None else profile(full, job.veh, job.around, where, starts(wish, full, [n["stay"] if n.get("halt") else 0 for n, _, _ in chosen])))
         # Vorheizen vor jeder schnellen Säule: Der Strom fließt auf den letzten 25 Minuten davor
         gone = None
         for i, (n, _, fill) in enumerate(chosen):
@@ -959,7 +968,7 @@ class Planner:
             a, b = ends[i], ends[i + 1]
             use = (kwh[b] - kwh[a]) / cap * 100
             spent += use
-            leg = {"km": (route.cum[b] - route.cum[a]) / 1000, "min": (route.secs[b] - route.secs[a]) / 60, "kwh": kwh[b] - kwh[a], "soc0": level, "soc1": level - use, "low": level - use - 0.1 * spent}
+            leg = {"km": (route.cum[b] - route.cum[a]) / 1000, "min": (route.secs[b] - route.secs[a]) / 60, "kwh": kwh[b] - kwh[a], "soc0": level, "soc1": level - use, "low": level - use - job.doubt * spent}
             legs.append(leg)
             count = max(6, round(150 * leg["km"] * 1000 / max(1, route.metres)))
             for k in range(count + 1):
@@ -1024,7 +1033,7 @@ class Planner:
             "kwh": kwh[-1], "per100": kwh[-1] / km * 100, "cost": cost, "cost_exact": exact, "legs": legs, "stops": stops, "halts": halts, "events": events,
             "weather": {"temp": round(sky.temp, 1), "wind": round(sky.wind * 3.6), "rain": sky.rain, "known": sky.known, "span": [round(min(w.temp for w in job.around.skies)), round(max(w.temp for w in job.around.skies))]},
             "climb": {"up": round(up), "low": round(min(job.around.heights)), "high": round(max(job.around.heights))} if hilly else None,
-            "factor": round(job.veh.factor, 3), "source": {"route": route.source, "stations": found.source if found else "", "delay_min": round(route.delay / 60)},
+            "factor": round(job.veh.factor, 3), "doubt": round(job.doubt, 2), "source": {"route": route.source, "stations": found.source if found else "", "delay_min": round(route.delay / 60)},
             "warnings": warnings + ([f"Bei {words(maybe)} hat der Laden dann zu, die Säule ist evtl. aus"] if maybe else []) + list(self.providers.notes.values()),
             "road": job.road if job.kind else route.via or job.road, "extras": list(job.route.notes), "kind": job.kind, "cruise": route.cruise or job.route.cruise or wish.cruise,
             "wish": {"via": wish.via, "load": wish.load, "cruise": wish.cruise if job.kind != "slow" else job.route.cruise, "avoid": ["motorways"] if job.kind == "land" else list(wish.avoid), "pause": list(wish.pause)},
@@ -1037,7 +1046,7 @@ class Planner:
     def _track(route, kwh, veh):
         """Ausgedünnte Strecke für die Überwachung während der Fahrt."""
         keep = simplify(route.points, 15)
-        pick, k = [], 0
+        pick = []
         wanted = iter(keep)
         target = next(wanted)
         for i, pt in enumerate(route.points):

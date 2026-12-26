@@ -17,11 +17,10 @@ from dataclasses import dataclass, field, replace
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-import aiohttp
-
 from . import links, opendata
-from .const import VERSION
 from .geo import at, bearing, cumulative, decode, dist, interp, project, simplify, stretch
+from .meteo import Meteo, Weather
+from .net import TOMTOM, ProviderError, read
 
 LOG = logging.getLogger("ioniq.providers")
 OSRM = ("https://router.project-osrm.org/route/v1/driving/", "https://routing.openstreetmap.de/routed-car/route/v1/driving/")
@@ -32,15 +31,8 @@ HEDGE_S = 5
 PHOTON = "https://photon.komoot.io/api/"
 PHOTON_BACK = "https://photon.komoot.io/reverse"
 NOMINATIM = "https://nominatim.openstreetmap.org/search"
-METEO = "https://api.open-meteo.com/v1/forecast"
-HEIGHTS = "https://api.open-meteo.com/v1/elevation"
-TOMTOM = "https://api.tomtom.com"
 FLOWING = 105   # km/h: So schnell läuft der Verkehr auf einer Autobahn ohne Limit, wenn dort Platz ist
 SECTIONS = ("motorway", "speedLimit", "importantRoadStretch", "ferry", "tollVignette", "country")
-
-
-class ProviderError(Exception):
-    """Meldung, die der Nutzer lesen darf."""
 
 
 @dataclass
@@ -87,76 +79,6 @@ def pace(flow, highway, limit, cruise, source=""):
     if limit == 0 and flow >= FLOWING:  # freie Fahrt: Hier zählt der eigene Fuß, nicht der Durchschnitt der anderen
         return top * 0.97, top
     return min(flow, top * 0.97 if not limit or cruise < limit else flow), min(flow * 1.03, top)
-
-
-@dataclass
-class Weather:
-    temp: float = 10.0
-    wind: float = 0.0
-    wind_from: float = 0.0
-    rain: bool = False
-    known: bool = False
-
-
-class Http:
-    """Anfragen mit Kennung, Zeitgrenze und höchstens einer Anfrage je Sekunde und Dienst."""
-
-    def __init__(self, session):
-        self.session = session
-        self.headers = {"User-Agent": f"IoniqApp/{VERSION} (Home Assistant, privat)"}
-        self._last = {}
-        self._locks = {}
-
-    async def json(self, method, url, **kw):
-        try:
-            return json.loads(await self.raw(method, url, **kw))
-        except ValueError:
-            raise ProviderError(f"{url.split('/')[2]} liefert keine lesbare Antwort") from None
-
-    async def follow(self, url):
-        """Ziel einer Weiterleitung, ohne ihr zu folgen."""
-        try:
-            async with self.session.get(url, headers=self.headers, timeout=aiohttp.ClientTimeout(total=8), allow_redirects=False) as r:
-                return r.headers.get("Location")
-        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
-            raise ProviderError(f"{url.split('/')[2]} ist nicht erreichbar ({type(e).__name__})") from None
-
-    async def raw(self, method, url, *, timeout=20, polite=0.0, limit=30_000_000, again=True, **kw):
-        host = url.split("/")[2]
-        if url.startswith(TOMTOM):  # kostenlos sind fünf Anfragen je Sekunde
-            polite = 0.25
-        if polite:
-            lock = self._locks.setdefault(host, asyncio.Lock())
-            async with lock:
-                wait = self._last.get(host, 0) + polite - time.monotonic()
-                if wait > 0:
-                    await asyncio.sleep(wait)
-                self._last[host] = time.monotonic()
-        try:
-            async with self.session.request(method, url, headers=self.headers, timeout=aiohttp.ClientTimeout(total=timeout), **kw) as r:
-                if r.status == 429 and again:  # zu viele Anfragen je Sekunde: kurz warten, dann ein zweiter Versuch
-                    await asyncio.sleep(1.2)
-                    return await self.raw(method, url, timeout=timeout, polite=polite, limit=limit, again=False, **kw)
-                if r.status != 200:
-                    raise ProviderError(f"{host} antwortet mit Status {r.status}")
-                # content.read(n) liefert nur, was schon da ist. Große Antworten kommen in Stücken
-                raw = bytearray()
-                async for chunk in r.content.iter_chunked(65536):
-                    raw += chunk
-                    if len(raw) > limit:
-                        raise ProviderError(f"{host} schickt zu viele Daten")
-                return bytes(raw)
-        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
-            raise ProviderError(f"{host} ist nicht erreichbar ({type(e).__name__})") from None
-
-
-def read(parse, data, *rest):
-    """Fremde Antwort auswerten. Passt sie nicht zum erwarteten Aufbau, gilt der Dienst als ausgefallen."""
-    try:
-        return parse(data, *rest)
-    except (KeyError, IndexError, TypeError, ValueError, AttributeError, ZeroDivisionError) as e:
-        LOG.info("%s: %s %s", getattr(parse, "__name__", "Antwort"), type(e).__name__, e)
-        raise ProviderError("Der Dienst liefert keine lesbare Antwort") from None
 
 
 # ---------- Route ----------
@@ -297,7 +219,8 @@ class Providers:
         self.notes = {}
         self.trails = deque(maxlen=12)  # TomTom-Säulen der letzten Strecken
         self.rich = True  # TomTom nimmt die Zusatzangaben zu Tempolimit und Straßen an
-        self._ground = OrderedDict()  # Höhe je Rasterpunkt
+        self.meteo = Meteo(http, getattr(open_, "db", None))
+        self.local = None  # Ersatz aus Home Assistant, falls der Wetterdienst schweigt: async (Zeiten) -> [(Temperatur, Wind, woher, Regen) oder None]
         self._nearby = OrderedDict()  # was es rund um eine Säule gibt
 
     @property
@@ -668,51 +591,23 @@ class Providers:
     # ---------- Wetter ----------
 
     async def weather(self, points, when=None):
-        """Mittel aus drei Punkten der Strecke. Fällt es aus, gelten 10 °C ohne Wind."""
-        fields = "temperature_2m,wind_speed_10m,wind_direction_10m,precipitation"
-        params = {"latitude": ",".join(f"{p[0]:.3f}" for p in points), "longitude": ",".join(f"{p[1]:.3f}" for p in points), "wind_speed_unit": "ms"}
-        if when:
-            hour = time.strftime("%Y-%m-%dT%H:00", time.gmtime(when + 1800))
-            params |= {"hourly": fields, "start_hour": hour, "end_hour": hour}
-        else:
-            params["current"] = fields
-        try:
-            return read(parse_meteo, await self.http.json("GET", METEO, timeout=8, params=params))
-        except ProviderError as e:
-            LOG.warning("Wetter: %s", e)
-            return Weather()
+        """Ein Wetter für alle Punkte, das Mittel. when: Zeitstempel, sonst jetzt."""
+        got = await self.skies(points, [when or time.time()] * len(points))
+        n = len(got)
+        x = sum(w.wind * math.sin(math.radians(w.wind_from)) for w in got) / n
+        y = sum(w.wind * math.cos(math.radians(w.wind_from)) for w in got) / n
+        return Weather(sum(w.temp for w in got) / n, math.hypot(x, y), (math.degrees(math.atan2(x, y)) + 360) % 360, sum(w.rain for w in got) * 2 > n, all(w.known for w in got))
 
     async def skies(self, points, times):
-        """Wetter an jedem Punkt zu der Zeit, zu der das Auto dort ist. Fällt es aus, gelten 10 °C ohne Wind."""
-        first, last = min(times), max(times)
-        hour = lambda t: time.strftime("%Y-%m-%dT%H:00", time.gmtime(t))
-        params = {"latitude": ",".join(f"{p[0]:.3f}" for p in points), "longitude": ",".join(f"{p[1]:.3f}" for p in points), "wind_speed_unit": "ms",
-                  "hourly": "temperature_2m,wind_speed_10m,wind_direction_10m,precipitation", "start_hour": hour(first), "end_hour": hour(last + 3600)}
-        try:
-            data = await self.http.json("GET", METEO, timeout=8, params=params)
-            return read(parse_skies, data, times, first - first % 3600)
-        except ProviderError as e:
-            LOG.warning("Wetter: %s", e)
-            return [Weather() for _ in points]
+        """Wetter an jedem Punkt zu der Zeit, zu der das Auto dort ist. Fällt es aus, gilt das Wetter zu Hause, sonst 10 °C ohne Wind."""
+        got = await self.meteo.hours(points, times)
+        home = await self.local(times) if self.local and None in got else [None] * len(got)
+        look = lambda h, known: Weather(h[0], h[1], h[2], h[3] > 0.1, known) if h else Weather()
+        return [look(h, True) if h else look(back, False) for h, back in zip(got, home)]
 
     async def heights(self, points):
-        """Höhe über dem Meer je Punkt. Leer, wenn der Dienst ausfällt: Dann rechnet der Planer eben."""
-        keys = [(round(a, 3), round(b, 3)) for a, b in points]
-        missing = list(dict.fromkeys(k for k in keys if k not in self._ground))
-
-        async def piece(part):
-            got = await self.http.json("GET", HEIGHTS, timeout=8, params={"latitude": ",".join(str(a) for a, _ in part), "longitude": ",".join(str(b) for _, b in part)})
-            self._ground.update(read(lambda d: {k: float(h) for k, h in zip(part, d["elevation"], strict=True)}, got))
-
-        try:
-            await asyncio.gather(*(piece(missing[i:i + 100]) for i in range(0, len(missing), 100)))
-            out = [self._ground[k] for k in keys]
-        except (ProviderError, KeyError) as e:
-            LOG.warning("Höhen: %s", e)
-            return []
-        while len(self._ground) > 30_000:
-            self._ground.popitem(last=False)
-        return out
+        """Höhe über dem Meer je Punkt, None, wo sie gerade fehlt."""
+        return await self.meteo.heights(points)
 
     async def nearby(self, lat, lon, when=None, radius_m=400):
         """Essen, Einkauf und WC rund um eine Säule: [{name, kind, m, open}], das Nächste zuerst. open: None, wenn unbekannt."""
@@ -1001,16 +896,6 @@ def parse_nominatim(data):
     return out
 
 
-def parse_meteo(data):
-    rows = [d["current"] if "current" in d else {k: v[0] for k, v in d["hourly"].items()} for d in (data if isinstance(data, list) else [data])]
-    n = len(rows)
-    x = sum(r["wind_speed_10m"] * math.sin(math.radians(r["wind_direction_10m"])) for r in rows) / n
-    y = sum(r["wind_speed_10m"] * math.cos(math.radians(r["wind_direction_10m"])) for r in rows) / n
-    return Weather(temp=sum(r["temperature_2m"] for r in rows) / n, wind=math.hypot(x, y),
-                   wind_from=(math.degrees(math.atan2(x, y)) + 360) % 360,
-                   rain=sum(r.get("precipitation") or 0 for r in rows) / n > 0.1, known=True)
-
-
 def _utc(ts):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
 
@@ -1019,20 +904,6 @@ def parse_summary(data):
     """Fahrzeit und Stau in Sekunden."""
     got = data["routes"][0]["summary"]
     return float(got["travelTimeInSeconds"]), float(got.get("trafficDelayInSeconds") or 0)
-
-
-def parse_skies(data, times, start):
-    """Stundenwerte je Ort, start: Zeitstempel der ersten Stunde."""
-    out = []
-    for place, t in zip(data if isinstance(data, list) else [data], times, strict=True):
-        h = place["hourly"]
-        i = min(len(h["temperature_2m"]) - 1, max(0, round((t - start) / 3600)))
-        temp, wind, course = (h[k][i] for k in ("temperature_2m", "wind_speed_10m", "wind_direction_10m"))
-        if temp is None:  # weiter in der Zukunft als die Vorhersage reicht
-            out.append(Weather())
-            continue
-        out.append(Weather(float(temp), float(wind or 0), float(course or 0), float(h["precipitation"][i] or 0) > 0.1, True))
-    return out
 
 
 FOOD = {"RESTAURANT": "Essen", "CAFE_PUB": "Café", "MARKET": "Einkauf"}

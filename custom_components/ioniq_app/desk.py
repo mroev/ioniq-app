@@ -166,7 +166,7 @@ class Desk:
         s = end * number(body.get("share", 0.25), 0, 0.9, "Anteil zwischen 0 und 0,9")
         here = at(tr["pts"], tr["cum"], s)
         level = soc - interp(tr["cum"], tr["kwh"], s) / tr["cap"] * 100 + sum(x["soc1"] - x["soc0"] for x in plan["stops"] if x["s"] < s)
-        rest = await timed("rest", self.planner.plan({"lat": here[0], "lon": here[1], "name": "Unterwegs"}, dest, max(1.0, level), ways=True, lead=9000, heading=round(course(tr["pts"], tr["cum"], s)), **options))
+        rest = await timed("rest", self.planner.plan({"lat": here[0], "lon": here[1], "name": "Unterwegs"}, dest, max(1.0, level), ways=True, lead=9000, heading=round(course(tr["pts"], tr["cum"], s)), cold=0.0, **options))
         return {"secs": secs, "plan": slim(plan), "live": live, "rest": slim(rest) | {"from": round(s), "soc": round(level, 1), "left_min": round((tr["secs"][-1] - interp(tr["cum"], tr["secs"], s)) / 60, 1)}}
 
     async def advice(self, plan_id):

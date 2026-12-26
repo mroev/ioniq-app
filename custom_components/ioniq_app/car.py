@@ -1,4 +1,4 @@
-"""Autodaten aus Home Assistant lesen, Verlauf, Ladeprotokoll, Leasing und gelernter Verbrauch.
+"""Autodaten aus Home Assistant lesen, Verlauf, Ladeprotokoll, Leasing und eigener Verbrauch.
 
 Gefunden werden die Entitäten über die Registry (unique_id), nicht über den Namen. So spielt es keine
 Rolle, ob HA auf Deutsch läuft oder Entitäten umbenannt wurden.
@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from . import energy, prices
 from .geo import dist
+from .learn import Learner
 
 LOG = logging.getLogger("ioniq.car")
 TZ = ZoneInfo("Europe/Berlin")
@@ -196,6 +197,8 @@ class CarService:
         self.store, self.bridge, self.providers = store, bridge, providers
         self.state, self.cars, self.links = None, {}, []
         self.journal = None  # bekommt jede neue Meldung vom Auto
+        self.learner = Learner(store, providers)
+        self.thermometers = []  # Außentemperatur in Home Assistant, die beste Quelle zuerst
         self.found_ts = 0
         self.problem = ""
 
@@ -204,6 +207,7 @@ class CarService:
         now = now or time.time()
         if now - self.found_ts > 600 or not self.cars and now - self.found_ts > 25:
             self.cars, self.links = discover(*self.bridge.registry())
+            self.thermometers = self.bridge.thermometers()
             self.found_ts = now
         self.problem = ""
         for link in self.links:
@@ -233,8 +237,26 @@ class CarService:
                 self.problem = ""
         if self.state["soc"] is None and not self.problem:
             self.problem = "Das Auto liefert noch keinen Akkustand"
+        self.state["temp_src"] = None if self.state["temp"] is None else "Auto"
+        if self.state["temp"] is None:
+            self.state["temp"], self.state["temp_src"] = self.outside(now)
         self.record(self.state, now)
         return before, self.state
+
+    def outside(self, now=None):
+        """(Außentemperatur, Quelle). Das Auto verrät sie nicht, also zählt die eigene Wetterstation, sonst das Wetter in Home Assistant."""
+        want = self.store.settings["car"]["thermometer"]
+        for t in sorted(self.thermometers, key=lambda t: t["id"] != want):
+            s = self.bridge.get(t["id"]) or {}
+            a, seen = s.get("attributes") or {}, stamp(s.get("last_reported"))
+            value = number({"state": a.get("temperature")} if t["weather"] else s)
+            if value is None or seen and (now or time.time()) - seen > 6 * 3600:
+                continue
+            if "F" in str(a.get("temperature_unit" if t["weather"] else "unit_of_measurement") or ""):
+                value = (value - 32) / 1.8
+            if -45 < value < 55:
+                return round(value, 1), t["name"]
+        return None, None
 
     def phone(self):
         """Das gewählte Handy, sonst das einzige."""
@@ -332,7 +354,6 @@ class CarService:
         self.store.run("DELETE FROM readings WHERE ts < ?", (int(now) - 5 * 366 * 86400,))
         if last and last["soc"] is not None:
             self._charges(last, s, ts)
-            self._drives(last, s, ts)
             if self.journal:
                 self.journal.feed(last, s, ts)
         self._exact(s)
@@ -409,82 +430,64 @@ class CarService:
                        (("x" if exact else "r") + str(start), start, end, soc0, soc1, kwh, kwh_in, place, lat, lon, ct, int(exact), label))
         return self.store.one("SELECT id FROM charges ORDER BY id DESC LIMIT 1")["id"]
 
-    # ---------- Verbrauch lernen ----------
-
-    def _drives(self, last, s, ts):
-        """Strecken ohne Laden sammeln, bis genug Prozentpunkte zusammen sind."""
-        seg = self.store.get("open_drive") or {"km": 0.0, "pct": 0.0, "temp": [], "start": last["ts"]}
-        if s["charging"] or s["soc"] > last["soc"] + 0.5:
-            self._close_drive(seg, ts)
-            return
-        if s["odo"] is None or last["odo"] is None or s["odo"] < last["odo"]:
-            return
-        seg["km"] += s["odo"] - last["odo"]
-        seg["pct"] += last["soc"] - s["soc"]
-        if s["temp"] is not None:
-            seg["temp"] = (seg["temp"] + [s["temp"]])[-40:]
-        if seg["pct"] >= 20 and seg["km"] >= 25:
-            self._close_drive(seg, ts)
-        else:
-            self.store.put("open_drive", seg)
-
-    def _close_drive(self, seg, ts):
-        self.store.drop("open_drive")
-        if seg["km"] < 15 or seg["pct"] < 5:
-            return
-        cap = self.store.settings["car"]["usable_kwh"]
-        temp = sum(seg["temp"]) / len(seg["temp"]) if seg["temp"] else 10.0
-        veh = energy.Vehicle.from_settings(self.store.settings["car"])
-        self.add_drive(seg["start"], ts, seg["km"], seg["pct"] / 100 * cap, energy.mixed_per100(veh, temp) * seg["km"] / 100, temp, "")
+    # ---------- Verbrauch ----------
 
     def add_drive(self, start, end, km_, kwh, model, temp, name):
-        """name leer = Alltag, sonst überwachte Fahrt."""
+        """Eine begleitete Fahrt. Zum Lernen zählt sie nur, wenn sie nicht im Fahrtenbuch steht."""
         if km_ <= 0 or model <= 0 or not 0.4 < kwh / model < 2.5:
             return
         self.store.run("INSERT INTO drives(start,end,km,kwh,model,temp,name) VALUES(?,?,?,?,?,?,?)", (int(start), int(end), km_, kwh, model, temp, name))
 
-    def learned(self):
-        """Persönlicher Faktor gegenüber dem Modell. Überwachte Fahrten zählen voll, Alltag zu 30 %."""
-        prior = 15.0
-        real = model = km_ = 0.0
-        for d in self.store.rows("SELECT * FROM drives ORDER BY end DESC LIMIT 60"):
-            w = 1.0 if d["name"] else 0.3
-            real += w * d["kwh"]
-            model += w * d["model"]
-            km_ += d["km"]
-            if km_ > 3000:
-                break
-        return max(0.8, min(1.35, (prior + real) / (prior + model))), km_
-
     def factor(self):
-        c = self.store.settings["consumption"]
-        return float(c["manual_factor"]) if c["mode"] == "manual" else self.learned()[0]
+        """Verbrauch je Kilometer gegenüber dem Modell."""
+        return self.learner.factors()[0]
 
-    # ---------- Auswertung ----------
+    def start(self):
+        """Aufschlag je Losfahren gegenüber dem Modell."""
+        return self.learner.factors()[1]
+
+    def doubt(self):
+        """So viel mehr Verbrauch als berechnet ist auf einer langen Fahrt noch gut möglich, als Anteil."""
+        if self.store.settings["consumption"]["mode"] == "manual":
+            return 0.1
+        return max(0.08, min(0.25, self.learner.learned().error(20.0, energy.start_kwh(self.warmth))))
+
+    @property
+    def warmth(self):
+        """Außentemperatur zum Rechnen."""
+        temp = (self.state or {}).get("temp")
+        return 10.0 if temp is None else temp
 
     def consumption(self, now=None):
         """Verbrauch der letzten 30 Tage aus dem Verlauf, dazu die eigene Reichweite."""
         now = now or time.time()
-        rows = self.store.rows("SELECT ts, soc, odo FROM readings WHERE ts > ? AND odo IS NOT NULL ORDER BY ts", (int(now) - 30 * 86400,))
-        cap = self.store.settings["car"]["usable_kwh"]
+        cap, soc, kmh = self.learner.cap, (self.state or {}).get("soc"), self.store.settings["plan"]["cruise_kmh"]
+        used, km_ = self.learner.once("month", lambda: self._used(int(now) - 30 * 86400))
+        daily, (way, off), (drive, start) = self.learner.everyday(self.warmth), self.learner.motorway(self.warmth, kmh), self.learner.factors()
+        got = self.learner.learned()
+        return {
+            "per100": round(used / 100 * cap / km_ * 100, 1) if km_ >= 20 and used >= 5 else None, "km": round(km_),
+            "range_mixed": None if soc is None else round(soc / 100 * cap / daily["per100"] * 100),
+            "range_motorway": None if soc is None else round(max(0.0, soc / 100 * cap - off) / way * 100),
+            "mixed": round(daily["per100"], 1), "motorway": round(way, 1), "factor": round(drive, 3), "start": round(start, 2), "trips": got.n, "learned_km": round(got.km),
+            "auto": self.store.settings["consumption"]["mode"] == "auto", "parts": {k: round(daily[k], 1) for k in ("drive", "start", "stand")},
+        }
+
+    def usage(self):
+        """Alles für die Seite „Verbrauch“."""
+        got = self.learner.view(self.warmth, self.store.settings["plan"]["cruise_kmh"])
+        real = self.consumption()
+        return got | {"known": (self.state or {}).get("temp") is not None, "src": (self.state or {}).get("temp_src"), "month": real["per100"], "month_km": real["km"]}
+
+    def _used(self, since):
+        """(Prozentpunkte, Kilometer) seit einem Zeitpunkt, ohne das Laden."""
+        rows = self.store.rows("SELECT ts, soc, odo FROM readings WHERE ts > ? AND odo IS NOT NULL ORDER BY ts", (since,))
         used = km_ = 0.0
         for a, b in zip(rows, rows[1:]):
             if b["soc"] <= a["soc"]:
                 used += a["soc"] - b["soc"]
                 km_ += max(0.0, b["odo"] - a["odo"])
-        veh = energy.Vehicle.from_settings(self.store.settings["car"], self.factor())
-        temp = (self.state or {}).get("temp")
-        temp = 10.0 if temp is None else temp
-        soc = (self.state or {}).get("soc")
-        mixed = energy.mixed_per100(veh, temp)
-        motorway = energy.per100(veh, self.store.settings["plan"]["cruise_kmh"], temp)
-        learned, learned_km = self.learned()
-        return {
-            "per100": round(used / 100 * cap / km_ * 100, 1) if km_ >= 50 and used >= 8 else None, "km": round(km_),
-            "range_mixed": None if soc is None else round(soc / 100 * cap / mixed * 100),
-            "range_motorway": None if soc is None else round(soc / 100 * cap / motorway * 100),
-            "factor": round(self.factor(), 3), "learned": round(learned, 3), "learned_km": round(learned_km), "mixed": round(mixed, 1), "motorway": round(motorway, 1),
-        }
+        return used, km_
 
     def leasing(self, now=None):
         lease = self.store.settings["leasing"]

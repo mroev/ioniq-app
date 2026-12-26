@@ -11,9 +11,9 @@ import time
 from bisect import bisect_left
 from dataclasses import replace
 
-from . import energy, hours, opendata, prices
+from . import energy, hours
 from .conditions import profile
-from .planner import CORRIDOR_M, WEIGHT, Job, PlanError
+from .planner import CORRIDOR_M, WEIGHT, Job, PlanError, starts
 from .search import thin
 
 SPEEDS = (90, 100, 110, 120, 130, 140)
@@ -62,7 +62,7 @@ def tempo(planner, job, nodes, key, shift, dearer):
         route = job.route.paced(v)
         if route is job.route and v != (job.route.cruise or job.wish.cruise):
             return []  # der Dienst nennt kein Tempo je Abschnitt
-        one = variant(job, route=route, kwh=job.kwh if route is job.route else profile(route, job.veh, job.around))
+        one = variant(job, route=route, kwh=job.kwh if route is job.route else profile(route, job.veh, job.around, starts=starts(job.wish, route)))
         free = planner._enough(one)
         got = {"min": route.secs[-1] / 60, "eur": 0.0, "stops": 0} if free else rough(planner, one, nodes, key)
         if got:
@@ -158,7 +158,7 @@ async def proven(planner, job, fit, tip):
     """Den Tipp zum volleren Start einmal richtig durchplanen, damit genau das herauskommt, was dransteht."""
     w = job.wish
     try:
-        got = await planner.plan(w.start, w.dest, tip["to"], via=w.via, arrival_soc=job.asked or w.arrival, exclude=w.exclude, only=w.only, extra=w.extra, now=w.now, strategy=w.strategy, cruise=w.cruise, load=w.load, avoid=w.avoid, pause=w.pause)
+        got = await planner.plan(w.start, w.dest, tip["to"], via=w.via, arrival_soc=job.asked or w.arrival, exclude=w.exclude, only=w.only, extra=w.extra, now=w.now, strategy=w.strategy, cruise=w.cruise, load=w.load, avoid=w.avoid, pause=w.pause, cold=w.cold)
     except PlanError:
         return None
     stops = sum(not h.node.get("halt") for h in fit.halts)

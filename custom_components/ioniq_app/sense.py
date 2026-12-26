@@ -9,6 +9,7 @@ import asyncio
 import json
 import logging
 
+from . import energy
 from .geo import bearing, cumulative, dist, project, simplify
 from .planner import PlanError
 from .providers import ProviderError
@@ -174,7 +175,8 @@ class Sense:
             return None
         since = [p for p in trail if p[0] >= c["soc_ts"]]
         metres = sum(dist(a[1:3], b[1:3]) for a, b in zip(since, since[1:])) * 1.12 + (0 if not since or since[0] is trail[0] else 1500)
-        return max(1.0, c["soc"] - metres / 1000 * 0.18 * self.planner.factor() / self.planner.vehicle().cap * 100)
+        off = self.planner.start() * energy.start_kwh(10.0 if c.get("temp") is None else c["temp"]) if metres else 0.0
+        return max(1.0, c["soc"] - (metres / 1000 * 0.18 * self.planner.factor() + off) / self.planner.vehicle().cap * 100)
 
     async def _leads(self, goal, trail):
         """Welcher Teil des Wegs dorthin geschafft ist. None: Die Spur liegt auf keinem üblichen Weg."""
@@ -234,7 +236,7 @@ class Sense:
         dest, plan = {k: goal[k] for k in ("lat", "lon", "name")}, None
         for lead in (FIRST_M, 0):  # zur ersten Säule muss Zeit bleiben, wenn es irgendwie geht
             try:
-                plan = plan or await self.planner.plan({"lat": here[0], "lon": here[1], "name": "Aktuelle Position"}, dest, level, now=now, heading=way, lead=lead)
+                plan = plan or await self.planner.plan({"lat": here[0], "lon": here[1], "name": "Aktuelle Position"}, dest, level, now=now, heading=way, lead=lead, cold=0.0)
             except PlanError as e:
                 LOG.info("Mitdenken: %s", e)
         if self.t or not plan or open_ and not plan["stops"]:  # reicht es nicht einmal bis zum nächsten der möglichen Ziele, hilft die Nachricht auf jeden Fall

@@ -90,7 +90,7 @@ class Scout:
         via = [{k: h[k] for k in ("lat", "lon", "name", "stay")} for h in self.halts if dist((p["lat"], p["lon"]), (h["lat"], h["lon"])) > 160]
         return {"lat": p["lat"], "lon": p["lon"], "name": "Aktuelle Position"}, max(1.0, level), {
             "via": via, "arrival_soc": t["plan"].get("arrival_asked", t["plan"]["arrival_target"]), "exclude": t["exclude"], "load": wish.get("load", ""), "cruise": wish.get("cruise"), "avoid": wish.get("avoid") or (), "pause": wish.get("pause") or (),
-            "extra": t["factor"] / self.planner.factor(), "now": now, "only": t["plan"].get("only") or (), "strategy": t["plan"].get("strategy"), "heading": self._heading(t["s"] if s is None else s)}
+            "extra": t["factor"] / self.planner.factor(), "now": now, "only": t["plan"].get("only") or (), "strategy": t["plan"].get("strategy"), "heading": self._heading(t["s"] if s is None else s), "cold": 0.0}
 
     def _key(self, stop):
         """So heißt eine Säule in einem Plan, der hier beginnt: Hinter Zwischenzielen steht die Etappe dabei."""

@@ -9,7 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 
 from .access import Access
 from .agenda import Agenda
@@ -21,9 +21,10 @@ from .desk import Desk
 from .fuel import Fuel
 from .guard import Guard
 from .journal import Journal
+from .net import Http
 from .opendata import OpenData
 from .planner import Planner, PlanError, gmaps
-from .providers import Http, Providers
+from .providers import Providers
 from .pulse import Pulse
 from .release import Release
 from .store import Store
@@ -32,6 +33,7 @@ from .trip import QUIT_ACTION, SOC_ACTION, SWAP_ACTION, TRY_ACTION, Trip
 from .watch import Watch
 
 LOG = logging.getLogger(__name__)
+SETTLE_S = 1.5  # so lange nach dem ersten neuen Wert wartet die App auf die übrigen
 type IoniqEntry = ConfigEntry[Hub]
 
 
@@ -42,7 +44,8 @@ class Hub:
         self.open.http = Http(async_get_clientsession(hass))
         self.providers = Providers(self.open.http, store, self.open)
         self.car = CarService(store, self.bridge, self.providers)
-        self.planner = Planner(store, self.providers, self.car.factor)
+        self.providers.local = self._home_weather
+        self.planner = Planner(store, self.providers, self.car.factor, self.car.start, self.car.doubt)
         self.trip = Trip(store, self.planner, self.providers, self.car, self.bridge)
         self.pulse = Pulse(store, self.bridge, self.car, self.trip)
         self.desk = Desk(store, self.planner, self.car, self.providers)
@@ -56,9 +59,19 @@ class Hub:
         self.release = Release(hass, self.providers.http)
         self.access = Access(hass, store)
         self._busy = asyncio.Lock()
-        self._watch = None
+        self._watch = self._soon = None
+        self._seen = None  # der Stand, zu dem es schon Mitteilungen gab
         self._watched = ()
         self.open_for_work = True  # nach dem Entladen sind die Datenbanken zu
+
+    async def _home_weather(self, times):
+        """Wetter zu Hause je Zeit, wenn Open-Meteo nicht antwortet: aus der Vorhersage in Home Assistant, sonst nur das Thermometer."""
+        rows, temp = await self.bridge.forecast(), self.car.outside()[0]
+        out = []
+        for t in times:
+            hour = min(rows, key=lambda h: abs(h - t), default=None)
+            out.append(rows[hour] if hour is not None and abs(hour - t) <= 5400 else None if temp is None else (temp, 0.0, 0.0, 0.0))
+        return out
 
     @callback
     def start(self, entry):
@@ -100,6 +113,8 @@ class Hub:
         self.side(self.fuel, "Tankpreise")
         self.side(self.chargers, "Ladesäulen")
         self.side(self.journal, "Fahrtenbuch")
+        self.side(self.car.learner, "Verbrauch")
+        self.side(self.providers.meteo, "Höhen")
         self.side(self.agenda, "Termine")
         self.side(self.guard, "Verbindungen")
         self.side(self.release, "Update")
@@ -108,7 +123,8 @@ class Hub:
         async with self._busy:
             try:
                 self._rewatch()
-                before, now = self.car.refresh()
+                _, now = self.car.refresh()
+                before, self._seen = self._seen, now  # auch andere Teile lesen das Auto neu, ein Wechsel darf dabei nicht untergehen
                 await self._events(before, now)
                 await self.trip.tick()
             except Exception:  # noqa: BLE001 - ein Fehler darf den Takt nicht anhalten
@@ -146,6 +162,14 @@ class Hub:
 
     @callback
     def _changed(self, _event):
+        """Eine Meldung vom Auto schreibt HA Wert für Wert, den Akkustand zuerst und den Kilometerstand später. Wer sofort liest, bekommt den neuen Akku
+        mit den alten Kilometern, und im Fahrtenbuch stehen die Prozente dann bei der falschen Fahrt."""
+        if not self._soon:
+            self._soon = async_call_later(self.hass, SETTLE_S, self._settled)
+
+    @callback
+    def _settled(self, _now):
+        self._soon = None
         self.hass.async_create_task(self._tick(), "ioniq_app")
 
     @callback
@@ -153,6 +177,9 @@ class Hub:
         if self._watch:
             self._watch()
             self._watch = None
+        if self._soon:
+            self._soon()
+            self._soon = None
 
     async def refresh(self):
         await self._tick()

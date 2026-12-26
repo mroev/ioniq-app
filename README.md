@@ -12,6 +12,7 @@ Privates Projekt, steht in keiner Verbindung zu Hyundai.
 - **Laden:** Säulen in der Nähe auf Karte und Liste mit Preis, freien Plätzen, Öffnungszeit und den Kosten bis zum Ladeziel, auf Wunsch nur mit WC, Essen oder Einkauf in Laufweite, dazu das Protokoll mit Energie und Kosten je Ladung
 - **Termine:** liest Termine mit Ort aus den Kalendern von Home Assistant und rechnet mit Verkehr, Wetter und Akku aus, wann es losgeht, ob ein Ladestopp nötig ist und ob der Akku für den Tag reicht
 - **Fahrten:** Fahrtenbuch aus Kilometerstand, Akku und Standort, mit Verbrauch und Kosten je Fahrt, Woche und Monat
+- **Verbrauch:** lernt aus jeder Fahrt, was Fahren, Losfahren und Stehen kosten, und rechnet damit Reichweite und Routen
 - **Leasing:** erlaubte gegen gefahrene Kilometer, Prognose bis zum Vertragsende
 - **Verbindungen:** startet Integrationen neu, deren Dienst im Internet nichts mehr liefert, und sagt Bescheid, wenn das nicht hilft oder eine Anmeldung abläuft
 - **Tankpreise:** alle Tankstellen im Umkreis von bis zu 25 km als Sensoren für Karte und Liste, unterwegs um das Handy statt um das Zuhause. Braucht einen eigenen, kostenlosen Schlüssel von [Tankerkönig](https://onboarding.tankerkoenig.de), Eingabe in der App unter „Mehr“ → „Tankpreise“
@@ -24,6 +25,17 @@ Die Suche geht jede sinnvolle Folge von Säulen und Ladezielen durch und rechnet
 - **Fahrweise und Pause:** Tempo, Zeit gegen Preis, Räder hinten oder auf dem Dach, Dachbox, Autobahn, Maut oder Fähren meiden, WC, Essen oder Einkauf an einem Stopp. Essen gilt nur, wenn die Ladung mindestens eine Viertelstunde dauert
 - **Geht es besser?** Was ein anderes Tempo, eine andere Abfahrt, ein vollerer Start oder ein Tarif mit Grundgebühr auf dieser Fahrt bringt
 - **Belegung:** Die App merkt sich, wie voll die Säulen auf den eigenen Strecken je Wochentag und Stunde sind, und rechnet mit dem Risiko zu warten. Das braucht ein paar Wochen
+
+## Verbrauch
+
+Strom geht auf drei Arten weg: beim Fahren mit den Kilometern, beim Losfahren mit jedem Start im kalten Auto, im Stand mit der Zeit. Die App lernt die drei getrennt. Sonst hielte sie nach einer Woche Kurzstrecke auch die Autobahn für viel zu durstig.
+
+- **Ab der ersten Fahrt:** Jede Fahrt aus dem Fahrtenbuch wird auf ihrer Strecke nachgerechnet, mit Höhe und dem Wetter von damals, und mit dem verglichen, was der Akku verloren hat. Kurze Fahrten zählen wenig, weil sich der Akku nur in halben Prozenten meldet, lange viel. Passt die Strecke nicht zum Kilometerstand, wird nur überschlagen
+- **Alltag:** Verbrauch auf den eigenen Straßen beim Wetter von jetzt, mit Losfahren und Stand. Daraus kommt die Reichweite im Alltag
+- **Autobahn:** nur das Fahren, dazu einmal Losfahren. Die App sagt dazu, wie sicher sie sich ist, und mit derselben Spanne zeigt der Routenplaner den schlechten Fall
+- **Außentemperatur:** Das Auto verrät sie über die Hyundai-Schnittstelle nicht. Die App nimmt eine Wetterstation oder einen Fühler draußen aus Home Assistant, sonst die Wetter-Entität. Auswählen lässt sie sich unter „Mehr“ → „Fahrzeug“
+
+Zu sehen ist alles unter „Auto“ → „Verbrauch“, je Fahrt auch unter „Fahrten“. Wer nicht lernen lassen will, trägt dort einen festen Wert ein.
 
 ## Unterwegs
 
@@ -149,7 +161,7 @@ Bevorzugte Betreiber bekommen einen kleinen Vorsprung. Liegt keiner davon am Weg
 
 Die App von Home Assistant für Android beantwortet die Ortung im Browser nicht. Dort nimmt die App den Standort, den Home Assistant vom Handy kennt, und fragt ihn vorher frisch ab.
 
-Ohne Schlüssel nutzt die App außerdem OSRM, OpenStreetMap (Overpass, Photon) und Open-Meteo. Was es rund um die Säulen gibt, kommt aus OpenStreetMap und bleibt 45 Tage gespeichert. Mit einem kostenlosen TomTom-Schlüssel kommen Verkehr und die Belegung weiterer Säulen dazu.
+Ohne Schlüssel nutzt die App außerdem OSRM, OpenStreetMap (Overpass, Photon) und Open-Meteo. Open-Meteo erlaubt 600 Orte je Minute. Höhen bleiben deshalb für immer gespeichert, das Wetter eine Stunde, und was darüber geht, holt die App nach. Schweigt der Dienst, gilt die Vorhersage der Wetter-Entität in Home Assistant. Was es rund um die Säulen gibt, kommt aus OpenStreetMap und bleibt 45 Tage gespeichert. Mit einem kostenlosen TomTom-Schlüssel kommen Verkehr und die Belegung weiterer Säulen dazu.
 
 ### Sensoren
 
@@ -158,6 +170,8 @@ Ohne Schlüssel nutzt die App außerdem OSRM, OpenStreetMap (Overpass, Photon) u
 - `Bessere Route`: der offene Vorschlag während der Fahrt, dazu Grund, Minuten, Euro und Ankunft
 - `Losfahren`: Abfahrtszeit zum nächsten Termin, dazu Titel, Ort, Dauer, Stau und Akku bei Ankunft
 - `Laden nötig`: an, wenn der Akku für die Termine von heute und morgen nicht reicht, mit dem nötigen Ladestand
+- `Verbrauch Alltag`: kWh je 100 km beim Wetter von jetzt, in den Attributen aufgeteilt in Fahren, Losfahren und Stand, dazu die Autobahn
+- `Verbrauch 30 Tage`: gemessen, mit allem, was im Stand verloren ging
 - `Gefahren heute`, `Gefahren in der Woche`, `Gefahren im Monat`: aus dem Kilometerstand
 - `Verbindungen gestört`: Anzahl, im Attribut `list` die Namen
 
