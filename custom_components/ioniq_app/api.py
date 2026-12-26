@@ -15,6 +15,7 @@ from .pause import WISHES
 from .planner import PlanError
 from .providers import ProviderError
 from .store import KEYS, Invalid
+from .training import TrainingError
 
 LOG = logging.getLogger(__name__)
 TYPES = {"index.html": "text/html", "sw.js": "text/javascript", "manifest.webmanifest": "application/manifest+json"}
@@ -45,6 +46,22 @@ class PageView(HomeAssistantView):
         return web.Response(body=self.files[name], content_type=TYPES[name], charset="utf-8", headers=headers)
 
 
+class TrainingPageView(HomeAssistantView):
+    """Das Trainingsdashboard. Liegt außerhalb von /ioniq/, damit der Offline-Speicher der App es nicht für seine Startseite hält."""
+
+    url = "/training"
+    name = "ioniq:training"
+    requires_auth = False
+
+    def __init__(self, page):
+        self.page = page
+
+    async def get(self, _request):
+        return web.Response(body=self.page, content_type="text/html", charset="utf-8", headers={
+            "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"})
+
+
 class ApiView(HomeAssistantView):
     """Alle Aufrufe brauchen eine Anmeldung bei Home Assistant."""
 
@@ -60,7 +77,7 @@ class ApiView(HomeAssistantView):
         if hub.access.limited(user):
             return self.json_message("Das ist nur für den Besitzer", 403)
         handler = ROUTES.get((request.method, path.split("/")[0]))
-        if path.split("/")[0] == "access" and not (user and user.is_admin):
+        if path.split("/")[0] in ("access", "training") and not (user and user.is_admin):
             return self.json_message("Das dürfen nur Verwalter", 403)
         if handler is None:
             return self.json_message("Unbekannte Adresse", 404)
@@ -332,7 +349,24 @@ async def test(hub, _request, rest, body):
     return {"checks": checks}
 
 
+async def training_get(hub, _request, _rest, _body):
+    return hub.training.settings() | {"version": VERSION}
+
+
+async def training_put(hub, _request, _rest, body):
+    try:
+        return hub.training.save(body)
+    except TrainingError as err:
+        raise Bad(str(err)) from None
+
+
+async def training_call(hub, _request, rest, body):
+    given = body.get("input")
+    return await hub.training.call((rest or [""])[0], given if isinstance(given, dict) else {}, body.get("refresh") is True)
+
+
 ROUTES = {
+    ("GET", "training"): training_get, ("PUT", "training"): training_put, ("POST", "training"): training_call,
     ("GET", "state"): state, ("GET", "history"): history, ("GET", "charges"): charges, ("PATCH", "charges"): charges, ("GET", "settings"): settings_get,
     ("POST", "fresh"): fresh, ("PUT", "settings"): settings_put, ("GET", "search"): search, ("GET", "places"): recent, ("POST", "plan"): plan, ("GET", "plan"): plan_open, ("POST", "adjust"): adjust, ("GET", "advice"): advice, ("GET", "nearby"): nearby, ("GET", "pauses"): pauses, ("GET", "progress"): progress, ("GET", "crowd"): crowd, ("POST", "picked"): picked, ("GET", "trip"): trip_get,
     ("POST", "trip"): trip_post, ("POST", "test"): test, ("GET", "here"): here, ("GET", "chargers"): chargers, ("GET", "agenda"): agenda, ("POST", "agenda"): agenda,

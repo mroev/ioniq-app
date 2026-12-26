@@ -16,6 +16,7 @@ Privates Projekt, steht in keiner Verbindung zu Hyundai.
 - **Leasing:** erlaubte gegen gefahrene Kilometer, Prognose bis zum Vertragsende
 - **Verbindungen:** startet Integrationen neu, deren Dienst im Internet nichts mehr liefert, und sagt Bescheid, wenn das nicht hilft oder eine Anmeldung abläuft
 - **Tankpreise:** alle Tankstellen im Umkreis von bis zu 25 km als Sensoren für Karte und Liste, unterwegs um das Handy statt um das Zuhause. Braucht einen eigenen, kostenlosen Schlüssel von [Tankerkönig](https://onboarding.tankerkoenig.de), Eingabe in der App unter „Mehr“ → „Tankpreise“
+- **Training:** eigener Eintrag „Training“ in der Seitenleiste mit Rad, Laufen, Kraft, Ernährung und Schlaf, nur für Verwalter, siehe unten
 
 ## Route
 
@@ -36,6 +37,17 @@ Strom geht auf drei Arten weg: beim Fahren mit den Kilometern, beim Losfahren mi
 - **Außentemperatur:** Das Auto verrät sie über die Hyundai-Schnittstelle nicht. Die App nimmt eine Wetterstation oder einen Fühler draußen aus Home Assistant, sonst die Wetter-Entität. Auswählen lässt sie sich unter „Mehr“ → „Fahrzeug“
 
 Zu sehen ist alles unter „Auto“ → „Verbrauch“, je Fahrt auch unter „Fahrten“. Wer nicht lernen lassen will, trägt dort einen festen Wert ein.
+
+## Training
+
+Ein Dashboard für Rad, Laufen und Krafttraining: Wochenziele, Form, FTP, Pulszonen, Pace, Bestzeiten, VO2max-Schätzung und Sätze.
+
+- **Strava** kommt über die Integration [ha_strava](https://github.com/craibo/ha_strava), die App braucht keinen eigenen Zugang. Strava erlaubt 100 Abrufe je Viertelstunde für beide zusammen. Nach dem ersten Öffnen dauert es deshalb eine Weile, bis alle Einheiten ausgewertet sind. Danach liegen sie im Zwischenspeicher
+- **Sätze** liest sie aus der Beschreibung, die Hevy nach Strava schreibt
+- **Ernährung und Schlaf** kommen aus `yazio-tage.json` und `schlaf-tage.json` im Ordner `ioniq_app` der Konfiguration. Ohne die Dateien bleiben die beiden Bereiche leer
+- **Einstellungen** für Ziele und Pulszonen stehen unten auf „Heute“ und bleiben in Home Assistant
+
+`web/training.html` und `web/training.js` sind erzeugt. Änderungen gehören in die Vorlage, nicht in diese Dateien.
 
 ## Unterwegs
 

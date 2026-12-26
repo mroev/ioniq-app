@@ -29,6 +29,7 @@ from .pulse import Pulse
 from .release import Release
 from .store import Store
 from .sense import goals
+from .training import Training
 from .trip import QUIT_ACTION, SOC_ACTION, SWAP_ACTION, TRY_ACTION, Trip
 from .watch import Watch
 
@@ -38,7 +39,7 @@ type IoniqEntry = ConfigEntry[Hub]
 
 
 class Hub:
-    def __init__(self, hass: HomeAssistant, store: Store, open_: OpenData) -> None:
+    def __init__(self, hass: HomeAssistant, store: Store, open_: OpenData, training: Training | None = None) -> None:
         self.hass, self.store, self.open = hass, store, open_
         self.bridge = Bridge(hass)
         self.open.http = Http(async_get_clientsession(hass))
@@ -58,6 +59,7 @@ class Hub:
         self.guard = Guard(store, self.bridge, self.trip)
         self.release = Release(hass, self.providers.http)
         self.access = Access(hass, store)
+        self.training = training or Training(hass, store)
         self._busy = asyncio.Lock()
         self._watch = self._soon = None
         self._seen = None  # der Stand, zu dem es schon Mitteilungen gab
@@ -118,6 +120,7 @@ class Hub:
         self.side(self.agenda, "Termine")
         self.side(self.guard, "Verbindungen")
         self.side(self.release, "Update")
+        self.side(self.training, "Training")
         if self._busy.locked():
             return
         async with self._busy:

@@ -1,0 +1,2137 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Training</title>
+<link rel="icon" href="/ioniq/static/icons/icon-192.png">
+<style>body { margin: 0; }</style>
+<style>
+/* Layout wie eine iOS-App (Apple Health, iOS 26): großer Titel links, gruppierte weiße Karten auf Systemgrau,
+   oben runde Glasknöpfe mit weichem Kanteneffekt beim Scrollen, unten eine schwebende Tab-Leiste aus Glas.
+   Unterseiten schieben sich von rechts herein und gehen nach rechts zurück. */
+:root {
+  /* Farbe: iOS-Systemgrau, weiße Karten, Text in drei Stufen mit AA-Kontrast, Systemblau als Akzent */
+  --bg: #F2F2F7;
+  --surface: #FFFFFF;
+  --surface-2: #F2F2F7;
+  --ink: #1D1D1F;
+  --ink-2: #424245;
+  --muted: #6E6E73;
+  --faint: #C4C4C7;
+  --line: rgba(60, 60, 67, 0.2);
+  --track: #E5E5EA;
+  --grid: #E5E5EA;
+  --axis: #C7C7CC;
+  --fill: rgba(120, 120, 128, 0.12);
+  --fill-strong: rgba(120, 120, 128, 0.2);
+  --accent: #007AFF;
+  --accent-fill: #007AFF;
+  --accent-text: #0068DA;
+  --on-accent: #FFFFFF;
+  --accent-wash: rgba(0, 122, 255, 0.1);
+  --accent-wash-2: rgba(0, 122, 255, 0.16);
+  --tab-active: rgba(118, 118, 128, 0.15);
+  --edge: rgba(242, 242, 247, 0.86);
+  --glass: rgba(255, 255, 255, 0.62);
+  --glass-solid: #F9F9FB;
+  --glass-tint: linear-gradient(165deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.06) 48%, rgba(255, 255, 255, 0.3));
+  --glass-edge: rgba(255, 255, 255, 0.95);
+  --glass-hair: rgba(0, 0, 0, 0.07);
+  --glass-shadow: 0 8px 28px rgba(0, 0, 0, 0.12), 0 1px 4px rgba(0, 0, 0, 0.06);
+  --btn-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+  --thumb: #FFFFFF;
+  --thumb-shadow: 0 3px 8px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.06);
+  --focus: rgba(0, 122, 255, 0.5);
+  --ring-bg: 0.18;
+  /* Kategorien in iOS-Farbtönen, mit dem Prüfskript des Dataviz-Skills validiert (Farbsehschwäche, Abstand, Kontrast) */
+  --rad: #007AFF;
+  --indoor: #F56300;
+  --kraft: #00A39A;
+  --run: #5B9400;
+  --other: #8E8E93;
+  --protein: #AF52DE;
+  --carbs: #E3A300;
+  --fat: #FF2D55;
+  --atl: #F56300;
+  --hr: #FF2D55;
+  --tssbar: #C7C7CC;
+  /* Kategorie als Schrift (Kopfzeilen wie in Apple Health): dunkler, damit kleine Schrift AA erreicht */
+  --rad-text: #0068DA;
+  --indoor-text: #C54F00;
+  --kraft-text: #00857E;
+  --run-text: #467300;
+  --food-text: #9A3FC8;
+  --hr-text: #E0204A;
+  --rad-wash: rgba(0, 122, 255, 0.12);
+  --indoor-wash: rgba(245, 99, 0, 0.13);
+  --kraft-wash: rgba(0, 163, 154, 0.14);
+  --food-wash: rgba(175, 82, 222, 0.12);
+  --hr-wash: rgba(255, 45, 85, 0.1);
+  /* Schlaf: Indigo für die Kategorie, vier Farben für die Phasen (aus dem Fitness-Tagebuch, mit dem Prüfskript des Dataviz-Skills validiert) */
+  --sleep: #5856D6;
+  --sleep-text: #4B49C6;
+  --sl-deep: #3C3FA6;
+  --sl-light: #6D9CF4;
+  --sl-rem: #C24FB2;
+  --sl-wake: #F08559;
+  /* Status, getrennt vom Akzent */
+  --good: #28A745;
+  --good-text: #1E7B34;
+  --good-wash: rgba(52, 199, 89, 0.14);
+  --warn: #FF9500;
+  --warn-text: #B25000;
+  --warn-wash: rgba(255, 149, 0, 0.16);
+  --crit: #FF3B30;
+  --crit-text: #D70015;
+  --crit-wash: rgba(255, 59, 48, 0.1);
+  /* Intensität und VO2max-Skala: Systemblau, hell → dunkel */
+  --int-1: #80B5FA;
+  --int-2: #2F86F0;
+  --int-3: #0055B8;
+  --seq-1: #80B5FA;
+  --seq-2: #4E9AF5;
+  --seq-3: #1F7AEA;
+  --seq-4: #0A5FC4;
+  --seq-5: #05458F;
+  --range: rgba(29, 29, 31, 0.16);
+  /* Schrift: auf Apple-Geräten SF Pro (Zahlen SF Pro Rounded), sonst Inter, die SF Pro am nächsten kommt. Ziffern immer tabellarisch */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-num: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+  --fs-hero: 2.125rem;
+  --fs-sec: 1.25rem;
+  --fs-title: 1.0625rem;
+  --fs-row: 1.0625rem;
+  --fs-body: 1rem;
+  --fs-small: 0.9375rem;
+  --fs-caption: 0.8125rem;
+  --fs-foot: 0.75rem;
+  /* Form: Radien wie in iOS 26, innen konzentrisch kleiner, 4er-Raster */
+  --r-card: 22px;
+  --r-tile: 22px;
+  --r-inner: 14px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  /* Bewegung: Kurve einer kritisch gedämpften Feder, ohne Überschwingen */
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
+  --dur: 0.42s;
+  --hair: 1px;
+  --gutter-l: max(16px, env(safe-area-inset-left, 0px));
+  --gutter-r: max(16px, env(safe-area-inset-right, 0px));
+}
+@media (min-resolution: 2dppx) { :root { --hair: 0.5px; } }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #000000;
+    --surface: #1C1C1E;
+    --surface-2: #2C2C2E;
+    --ink: #F5F5F7;
+    --ink-2: #C7C7CC;
+    --muted: #8E8E93;
+    --faint: #5A5A5F;
+    --line: rgba(84, 84, 88, 0.6);
+    --track: #3A3A3C;
+    --grid: #2C2C2E;
+    --axis: #48484A;
+    --fill: rgba(118, 118, 128, 0.24);
+    --fill-strong: rgba(118, 118, 128, 0.36);
+    --accent: #0A84FF;
+    --accent-fill: #0A84FF;
+    --accent-text: #409CFF;
+    --on-accent: #FFFFFF;
+    --accent-wash: rgba(10, 132, 255, 0.18);
+    --accent-wash-2: rgba(10, 132, 255, 0.26);
+    --tab-active: rgba(255, 255, 255, 0.12);
+    --edge: rgba(0, 0, 0, 0.82);
+    --glass: rgba(44, 44, 48, 0.58);
+    --glass-solid: #1C1C1E;
+    --glass-tint: linear-gradient(165deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.02) 48%, rgba(255, 255, 255, 0.06));
+    --glass-edge: rgba(255, 255, 255, 0.18);
+    --glass-hair: rgba(255, 255, 255, 0.07);
+    --glass-shadow: 0 10px 32px rgba(0, 0, 0, 0.55), 0 1px 4px rgba(0, 0, 0, 0.4);
+    --btn-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+    --thumb: #636366;
+    --thumb-shadow: 0 3px 8px rgba(0, 0, 0, 0.4);
+    --focus: rgba(10, 132, 255, 0.6);
+    --ring-bg: 0.28;
+    --rad: #0A84FF;
+    --indoor: #DE6A00;
+    --kraft: #0FA595;
+    --run: #6FA800;
+    --other: #8E8E93;
+    --protein: #BF5AF2;
+    --carbs: #C29400;
+    --fat: #FF4D79;
+    --atl: #DE6A00;
+    --hr: #FF375F;
+    --tssbar: #48484A;
+    --rad-text: #409CFF;
+    --indoor-text: #FF9F0A;
+    --kraft-text: #3FC1B5;
+    --run-text: #A3D04A;
+    --food-text: #C77DF3;
+    --hr-text: #FF4D79;
+    --rad-wash: rgba(10, 132, 255, 0.2);
+    --indoor-wash: rgba(222, 106, 0, 0.22);
+    --kraft-wash: rgba(15, 165, 149, 0.22);
+    --food-wash: rgba(191, 90, 242, 0.2);
+    --hr-wash: rgba(255, 55, 95, 0.18);
+    --sleep: #8E8CF6;
+    --sleep-text: #A3A1FA;
+    --sl-deep: #6559D8;
+    --sl-light: #2D9FD6;
+    --sl-rem: #D0569E;
+    --sl-wake: #DB6430;
+    --good: #30D158;
+    --good-text: #30D158;
+    --good-wash: rgba(48, 209, 88, 0.16);
+    --warn: #FF9F0A;
+    --warn-text: #FFB340;
+    --warn-wash: rgba(255, 159, 10, 0.16);
+    --crit: #FF453A;
+    --crit-text: #FF6961;
+    --crit-wash: rgba(255, 69, 58, 0.16);
+    --int-1: #24569E;
+    --int-2: #0A84FF;
+    --int-3: #8CC2FF;
+    --seq-1: #24569E;
+    --seq-2: #2D6FCB;
+    --seq-3: #0A84FF;
+    --seq-4: #5AA9FF;
+    --seq-5: #9BCBFF;
+    --range: rgba(245, 245, 247, 0.24);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #000000;
+  --surface: #1C1C1E;
+  --surface-2: #2C2C2E;
+  --ink: #F5F5F7;
+  --ink-2: #C7C7CC;
+  --muted: #8E8E93;
+  --faint: #5A5A5F;
+  --line: rgba(84, 84, 88, 0.6);
+  --track: #3A3A3C;
+  --grid: #2C2C2E;
+  --axis: #48484A;
+  --fill: rgba(118, 118, 128, 0.24);
+  --fill-strong: rgba(118, 118, 128, 0.36);
+  --accent: #0A84FF;
+  --accent-fill: #0A84FF;
+  --accent-text: #409CFF;
+  --on-accent: #FFFFFF;
+  --accent-wash: rgba(10, 132, 255, 0.18);
+  --accent-wash-2: rgba(10, 132, 255, 0.26);
+  --tab-active: rgba(255, 255, 255, 0.12);
+  --edge: rgba(0, 0, 0, 0.82);
+  --glass: rgba(44, 44, 48, 0.58);
+  --glass-solid: #1C1C1E;
+  --glass-tint: linear-gradient(165deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.02) 48%, rgba(255, 255, 255, 0.06));
+  --glass-edge: rgba(255, 255, 255, 0.18);
+  --glass-hair: rgba(255, 255, 255, 0.07);
+  --glass-shadow: 0 10px 32px rgba(0, 0, 0, 0.55), 0 1px 4px rgba(0, 0, 0, 0.4);
+  --btn-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+  --thumb: #636366;
+  --thumb-shadow: 0 3px 8px rgba(0, 0, 0, 0.4);
+  --focus: rgba(10, 132, 255, 0.6);
+  --ring-bg: 0.28;
+  --rad: #0A84FF;
+  --indoor: #DE6A00;
+  --kraft: #0FA595;
+  --run: #6FA800;
+  --other: #8E8E93;
+  --protein: #BF5AF2;
+  --carbs: #C29400;
+  --fat: #FF4D79;
+  --atl: #DE6A00;
+  --hr: #FF375F;
+  --tssbar: #48484A;
+  --rad-text: #409CFF;
+  --indoor-text: #FF9F0A;
+  --kraft-text: #3FC1B5;
+  --run-text: #A3D04A;
+  --food-text: #C77DF3;
+  --hr-text: #FF4D79;
+  --rad-wash: rgba(10, 132, 255, 0.2);
+  --indoor-wash: rgba(222, 106, 0, 0.22);
+  --kraft-wash: rgba(15, 165, 149, 0.22);
+  --food-wash: rgba(191, 90, 242, 0.2);
+  --hr-wash: rgba(255, 55, 95, 0.18);
+  --sleep: #8E8CF6;
+  --sleep-text: #A3A1FA;
+  --sl-deep: #6559D8;
+  --sl-light: #2D9FD6;
+  --sl-rem: #D0569E;
+  --sl-wake: #DB6430;
+  --good: #30D158;
+  --good-text: #30D158;
+  --good-wash: rgba(48, 209, 88, 0.16);
+  --warn: #FF9F0A;
+  --warn-text: #FFB340;
+  --warn-wash: rgba(255, 159, 10, 0.16);
+  --crit: #FF453A;
+  --crit-text: #FF6961;
+  --crit-wash: rgba(255, 69, 58, 0.16);
+  --int-1: #24569E;
+  --int-2: #0A84FF;
+  --int-3: #8CC2FF;
+  --seq-1: #24569E;
+  --seq-2: #2D6FCB;
+  --seq-3: #0A84FF;
+  --seq-4: #5AA9FF;
+  --seq-5: #9BCBFF;
+  --range: rgba(245, 245, 247, 0.24);
+  color-scheme: dark;
+}
+/* Kontrast erhöhen: kräftigere Linien und Grautöne, Glas wird fest */
+@media (prefers-contrast: more) {
+  :root { --muted: #48484A; --faint: #8E8E93; --line: rgba(60, 60, 67, 0.36); --grid: #C7C7CC; --glass: var(--glass-solid); --accent-text: #0040DD; }
+  :root[data-theme="dark"] { --muted: #AEAEB2; --faint: #8E8E93; --line: rgba(255, 255, 255, 0.3); --grid: #48484A; --accent-text: #6EB4FF; }
+}
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --muted: #AEAEB2; --faint: #8E8E93; --line: rgba(255, 255, 255, 0.3); --grid: #48484A; --accent-text: #6EB4FF; }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: var(--fs-body);
+  line-height: 1.45;
+  letter-spacing: -0.008em;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-variant-numeric: tabular-nums;
+  overflow-x: clip;
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: env(safe-area-inset-top, 0px);
+  z-index: 10;
+  background: var(--bg);
+}
+h1, h2, h3 { margin: 0; font-family: var(--font); text-wrap: balance; color: var(--ink); }
+h2 { font-size: var(--fs-title); font-weight: 600; line-height: 1.3; letter-spacing: -0.012em; }
+h3 { font-size: var(--fs-small); font-weight: 600; line-height: 1.3; letter-spacing: -0.006em; }
+p { margin: 0; }
+a { color: var(--accent-text); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--muted); }
+.small { font-size: var(--fs-caption); letter-spacing: 0; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* ---------- Kopf: runde Glasknöpfe, beim Scrollen der Titel in der Mitte über einem weichen Kanteneffekt ---------- */
+.appbar {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 8;
+  isolation: isolate;
+}
+/* Kanteneffekt wie in iOS 26: keine Linie, sondern Unschärfe, die nach unten ausläuft */
+.appbar::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -24px;
+  background: linear-gradient(to bottom, var(--edge) 0%, var(--edge) 45%, transparent 100%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  mask-image: linear-gradient(to bottom, #000 55%, transparent);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+}
+.appbar.scrolled::before { opacity: 1; }
+.appbar-in {
+  max-width: 760px;
+  margin: 0 auto;
+  min-height: 58px;
+  padding: 7px max(12px, env(safe-area-inset-right, 0px)) 7px max(12px, env(safe-area-inset-left, 0px));
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+}
+.appbar-in > .back { grid-column: 1; grid-row: 1; }
+.appbar-in > #refreshBtn { grid-column: 3; grid-row: 1; }
+.appbar-tt {
+  grid-column: 2;
+  grid-row: 1;
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+  text-align: center;
+  line-height: 1.2;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.2s ease, transform 0.35s var(--ease);
+}
+.appbar.scrolled .appbar-tt { opacity: 1; transform: none; }
+.appbar-title { max-width: 100%; font-size: var(--fs-title); font-weight: 600; letter-spacing: -0.012em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.appbar-sub { max-width: 100%; font-size: var(--fs-foot); font-weight: 500; letter-spacing: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.appbar-sub:empty { display: none; }
+/* Runde Glasknöpfe: Licht an der oberen Kante, leichter Schatten, beim Drücken gibt das Glas nach */
+.icon-btn {
+  appearance: none;
+  border: 0;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--glass-tint), var(--glass);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: inset 0 0.5px 0 var(--glass-edge), inset 0 0 0 var(--hair) var(--glass-hair), var(--btn-shadow);
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.4s var(--ease), background-color 0.15s ease;
+}
+.icon-btn:active { transform: scale(0.9); transition-duration: 0.1s; }
+@media (hover: hover) { .icon-btn:hover { background: linear-gradient(var(--fill), var(--fill)), var(--glass-tint), var(--glass); } }
+.icon-btn svg { width: 22px; height: 22px; }
+.icon-btn .ico { stroke-width: 2.1; }
+.icon-btn.spin svg { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.ico { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+.app {
+  max-width: 760px;
+  margin: 0 auto;
+  padding-left: var(--gutter-l);
+  padding-right: var(--gutter-r);
+  padding-block: 0 calc(env(safe-area-inset-bottom, 0px) + 112px);
+}
+/* Großer Titel links wie in iOS, direkt unter den Knöpfen */
+.hero-title {
+  display: grid;
+  gap: 6px;
+  padding: 0 4px 18px;
+}
+.hero-title h1 { font-family: var(--font-display); font-size: var(--fs-hero); font-weight: 700; line-height: 1.12; letter-spacing: -0.022em; }
+.big-sub { font-size: var(--fs-small); color: var(--muted); letter-spacing: -0.004em; }
+.big-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.sync-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 3px 11px 3px 9px;
+  border-radius: 999px;
+  background: var(--fill);
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--ink-2);
+}
+.sync-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--axis); flex: none; }
+.sync-dot.live { background: var(--good); }
+.sync-dot.err { background: var(--crit); }
+@media (prefers-reduced-motion: no-preference) {
+  .sync-dot:not(.live):not(.err) { animation: breathe 1.4s ease-in-out infinite; }
+}
+@keyframes breathe { 50% { opacity: 0.35; } }
+/* Unterseiten: Titel und Untertitel stehen klein in der Leiste wie bei Detailseiten in iOS, der große Titel bleibt nur für Screenreader */
+body.is-sub .hero-title { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+body.is-sub .app { padding-top: 6px; }
+
+/* ---------- Seiten ---------- */
+.page { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+/* Bereichswechsel unten: kurzes Einblenden. Unterseite: schiebt sich von rechts herein, zurück kommt die Übersicht von links */
+@media (prefers-reduced-motion: no-preference) {
+  .page.enter { animation: page-in 0.26s var(--ease-out) both; }
+  .page.enter.sub { animation: sub-in var(--dur) var(--ease) both; }
+  .page.enter.pop { animation: pop-in var(--dur) var(--ease) both; }
+}
+@keyframes page-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sub-in { from { opacity: 0.35; transform: translateX(64px); } to { opacity: 1; transform: none; } }
+@keyframes pop-in { from { opacity: 0.35; transform: translateX(-48px); } to { opacity: 1; transform: none; } }
+/* Abschnittstitel wie in Apple Health: fett und groß, nicht in Versalien */
+.sec {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  padding: 16px 4px 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-sec);
+  font-weight: 700;
+  letter-spacing: -0.018em;
+  line-height: 1.25;
+  color: var(--ink);
+}
+.sec .aside { font-family: var(--font); font-size: var(--fs-caption); font-weight: 400; letter-spacing: 0; color: var(--muted); }
+
+/* ---------- Karten ---------- */
+.card {
+  background: var(--surface);
+  border-radius: var(--r-card);
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+.card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-width: 0; }
+.card-head .hint { font-size: var(--fs-caption); letter-spacing: 0; color: var(--muted); }
+.note { font-size: var(--fs-small); line-height: 1.5; color: var(--ink-2); max-width: 66ch; }
+.grid2 { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.grid2.even { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 720px) { .grid2.even { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.empty { color: var(--muted); font-size: var(--fs-small); padding: 18px 0; }
+
+/* Kopfzeile einer Karte wie in Apple Health: Symbol und Name in der Farbe der Kategorie, rechts ein grauer Pfeil */
+.w-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.w-ico { flex: none; width: 22px; height: 22px; display: grid; place-items: center; color: var(--accent); }
+.w-ico svg { width: 20px; height: 20px; }
+.w-ico .ico { stroke-width: 2.2; }
+.w-ico.rad { color: var(--rad); }
+.w-ico.indoor { color: var(--indoor); }
+.w-ico.kraft { color: var(--kraft); }
+.w-ico.food { color: var(--protein); }
+.w-ico.accent { color: var(--accent); }
+.w-ico.hr { color: var(--hr); }
+.w-name { flex: 1 1 auto; min-width: 0; font-size: var(--fs-small); font-weight: 600; letter-spacing: -0.006em; color: var(--accent-text); }
+.w-head:has(> .w-ico.rad) .w-name { color: var(--rad-text); }
+.w-head:has(> .w-ico.indoor) .w-name { color: var(--indoor-text); }
+.w-head:has(> .w-ico.kraft) .w-name { color: var(--kraft-text); }
+.w-head:has(> .w-ico.food) .w-name { color: var(--food-text); }
+.w-head:has(> .w-ico.hr) .w-name { color: var(--hr-text); }
+.chev { flex: none; width: 15px; height: 15px; color: var(--faint); }
+svg.chev { stroke-width: 2.8; }
+
+/* Heute: Karten wie die Übersicht in Apple Health, zwei kleine nebeneinander wie Widgets */
+.widgets { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.w-wide { grid-column: 1 / -1; }
+.widget {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  background: var(--surface);
+  border-radius: var(--r-tile);
+  padding: 14px 16px 16px;
+  color: inherit;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.45s var(--ease), background-color 0.2s ease;
+}
+.widget:active { transform: scale(0.97); background: linear-gradient(var(--fill), var(--fill)), var(--surface); transition-duration: 0.1s; }
+@media (hover: hover) { .widget:hover { background: linear-gradient(var(--fill), var(--fill)), var(--surface); } }
+.w-val { font-size: 1.75rem; font-weight: 700; line-height: 1.1; letter-spacing: -0.015em; }
+.w-val small, .unit { font-size: 0.9375rem; font-weight: 600; color: var(--muted); margin-left: 3px; letter-spacing: -0.004em; }
+.w-sub { font-size: var(--fs-caption); color: var(--muted); line-height: 1.4; letter-spacing: 0; }
+.w-sub b { color: var(--ink-2); font-weight: 600; }
+
+/* VO2max-Ziel */
+.goal-card { gap: 16px; }
+.goal-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 640px) { .goal-grid { grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.25fr); align-items: center; } }
+.gval { display: grid; gap: 6px; min-width: 0; }
+.gval-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.gval-pre { font-size: var(--fs-small); font-weight: 600; color: var(--muted); }
+.gval-num { font-weight: 700; font-size: 3.125rem; line-height: 1; letter-spacing: -0.025em; }
+.gval-unit { font-size: 1.0625rem; font-weight: 600; color: var(--muted); letter-spacing: -0.01em; }
+.gval-sub { font-size: var(--fs-small); color: var(--ink-2); max-width: 44ch; }
+.gside { display: grid; gap: 14px; min-width: 0; }
+.gbar { display: grid; gap: 8px; }
+.gbar-track { height: 10px; border-radius: 999px; background: var(--track); overflow: hidden; }
+.gbar-fill { display: block; width: 0; height: 100%; border-radius: 999px; background: var(--accent); transition: width 0.7s var(--ease); }
+.gbar.done .gbar-fill { background: var(--good); }
+.gbar-scale { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-caption); letter-spacing: 0; color: var(--muted); }
+.gbar-scale .mid { color: var(--ink-2); font-weight: 600; text-align: center; }
+.gstats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--surface-2); border-radius: var(--r-inner); padding: 12px 0; }
+.gstat { display: grid; gap: 2px; align-content: start; min-width: 0; padding-inline: 12px; border-left: var(--hair) solid var(--line); }
+.gstat:first-child { border-left: 0; }
+.gstat .k { font-size: var(--fs-foot); font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.gstat .v { justify-self: start; font-weight: 700; font-size: 1.25rem; line-height: 1.2; letter-spacing: -0.012em; white-space: nowrap; }
+.gstat .v small { font-size: 0.8125rem; font-weight: 600; color: var(--muted); margin-left: 2px; letter-spacing: 0; }
+.gstat .s { font-size: var(--fs-foot); line-height: 1.35; letter-spacing: 0; color: var(--muted); }
+.gstat .s.warn { color: var(--warn-text); font-weight: 600; }
+/* Link unten in der Karte wie eine Zeile in iOS: blaue Schrift, grauer Pfeil, feine Linie darüber */
+.card-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 -16px -16px;
+  padding: 13px 16px 14px;
+  border-top: var(--hair) solid var(--line);
+  border-radius: 0 0 var(--r-card) var(--r-card);
+  font-size: var(--fs-row);
+  font-weight: 400;
+  letter-spacing: -0.012em;
+  color: var(--accent-text);
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.2s ease;
+}
+.card-link:active { background: var(--fill-strong); transition-duration: 0.05s; }
+@media (hover: hover) { .card-link:hover { background: var(--fill); } }
+.card-link .chev { color: var(--faint); }
+
+/* Wochenziele: Ringe wie die Aktivitätsringe in Apple Fitness, die Spur jedes Rings in seiner eigenen Farbe */
+.rings { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px; align-items: center; }
+.ring-svg { width: 132px; height: 132px; display: block; }
+.ring-svg circle { fill: none; }
+.r-track { stroke: var(--track); }
+.r-rad { stroke: var(--rad); }
+.r-kraft { stroke: var(--kraft); }
+.r-protein { stroke: var(--protein); }
+.r-carbs { stroke: var(--carbs); }
+.r-fat { stroke: var(--fat); }
+.ring-svg .r-rad-bg { stroke: var(--rad); stroke-opacity: var(--ring-bg); }
+.ring-svg .r-kraft-bg { stroke: var(--kraft); stroke-opacity: var(--ring-bg); }
+.ring-svg .r-protein-bg { stroke: var(--protein); stroke-opacity: var(--ring-bg); }
+.ring-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; min-width: 0; }
+.ring-legend li { display: grid; grid-template-columns: 12px minmax(0, 1fr); column-gap: 8px; align-items: baseline; }
+.ring-legend .dot { width: 10px; height: 10px; border-radius: 50%; align-self: center; }
+.ring-legend .lbl { font-size: var(--fs-caption); font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.ring-legend .val { grid-column: 2; font-size: 1.25rem; font-weight: 700; line-height: 1.2; letter-spacing: -0.012em; }
+.ring-legend .val small { font-size: var(--fs-caption); font-weight: 600; color: var(--muted); margin-left: 2px; letter-spacing: 0; }
+.dot.rad { background: var(--rad); }
+.dot.kraft { background: var(--kraft); }
+.dot.protein { background: var(--protein); }
+.dot.carbs { background: var(--carbs); }
+.dot.fat { background: var(--fat); }
+.mini-goals { list-style: none; margin: 0; padding: 0; display: grid; border-top: var(--hair) solid var(--line); }
+.mini-goals li { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; padding: 11px 0; border-bottom: var(--hair) solid var(--line); }
+.mini-goals li:last-child { border-bottom: 0; padding-bottom: 0; }
+.mini-goals .gn { font-size: var(--fs-small); font-weight: 600; }
+.mini-goals .gv { display: block; font-size: var(--fs-caption); letter-spacing: 0; color: var(--muted); font-weight: 400; }
+
+/* Statuschips: Kapsel mit Punkt und Wort, Farbe nie allein */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-foot);
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1;
+  padding: 5px 10px 5px 8px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--ink-2);
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--axis); flex: none; }
+.pill.good { background: var(--good-wash); color: var(--good-text); }
+.pill.good::before { background: var(--good); }
+.pill.warn { background: var(--warn-wash); color: var(--warn-text); }
+.pill.warn::before { background: var(--warn); }
+.pill.crit { background: var(--crit-wash); color: var(--crit-text); }
+.pill.crit::before { background: var(--crit); }
+.pill.info { background: var(--accent-wash); color: var(--accent-text); }
+.pill.info::before { background: var(--accent); }
+
+/* Hinweise oben */
+.msg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 14px 16px;
+  border-radius: var(--r-tile);
+  background: var(--crit-wash);
+}
+.msg::before {
+  content: "!";
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  color: #FFFFFF;
+  background: var(--crit);
+}
+.msg.info { background: var(--accent-wash); }
+.msg.info::before { content: "i"; background: var(--accent-fill); }
+.msg p { flex: 1 1 240px; min-width: 0; font-size: var(--fs-small); }
+.loadline { display: flex; align-items: center; gap: 10px; font-size: var(--fs-caption); letter-spacing: 0; color: var(--muted); padding: 0 4px; }
+.loadline .meter { flex: 0 0 110px; height: 6px; }
+
+/* Schaltflächen wie in iOS: graue Kapsel mit blauer Schrift, die Hauptaktion blau gefüllt */
+button, select { font: inherit; color: var(--ink); -webkit-tap-highlight-color: transparent; }
+button:not(.icon-btn) {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  background: var(--fill);
+  min-height: 34px;
+  padding: 7px 15px;
+  font-size: var(--fs-small);
+  font-weight: 600;
+  letter-spacing: -0.006em;
+  color: var(--accent-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.4s var(--ease), background-color 0.15s ease, opacity 0.2s ease;
+}
+button:not(.icon-btn):active:not(:disabled) { transform: scale(0.96); background-color: var(--fill-strong); transition-duration: 0.1s; }
+@media (hover: hover) { button:not(.icon-btn):hover:not(:disabled) { background-color: var(--fill-strong); } }
+button[aria-pressed="true"]:not(.seg button) { background: var(--accent-wash-2); color: var(--accent-text); }
+button:disabled { cursor: default; opacity: 0.45; }
+.btn-primary { background: var(--accent-fill) !important; color: var(--on-accent) !important; min-height: 50px !important; padding: 12px 26px !important; font-size: var(--fs-row) !important; letter-spacing: -0.012em !important; }
+.btn-tonal { background: var(--accent-wash) !important; color: var(--accent-text) !important; }
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  border-radius: 12px;
+  min-height: 44px;
+  width: 100%;
+  padding: 10px 40px 10px 14px;
+  font-size: var(--fs-small);
+  font-weight: 600;
+  background-color: var(--surface-2);
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 21px) calc(50% + 1px), calc(100% - 16px) calc(50% + 1px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.pick { display: block; min-width: 0; width: 100%; }
+
+/* Segmentschalter wie in iOS 26: Kapsel, der helle Daumen gleitet zur Auswahl */
+.seg {
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--fill);
+  isolation: isolate;
+}
+.seg::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc(50% - 2px);
+  border-radius: 999px;
+  background: var(--thumb);
+  box-shadow: var(--thumb-shadow);
+  transition: transform var(--dur) var(--ease);
+}
+.seg:has(> button:last-child[aria-pressed="true"])::before { transform: translateX(100%); }
+.seg button { position: relative; z-index: 1; min-height: 30px; padding: 4px 18px; background: transparent !important; color: var(--ink); font-size: var(--fs-caption); font-weight: 500; letter-spacing: 0; }
+.seg button[aria-pressed="true"] { color: var(--ink); font-weight: 600; }
+@supports not selector(:has(*)) {
+  .seg::before { display: none; }
+  .seg button[aria-pressed="true"] { background: var(--thumb) !important; }
+}
+
+/* Gruppierte Listen wie in den iOS-Einstellungen: farbige Symbolkachel, Trennlinie ab dem Text, grauer Pfeil */
+.group { background: var(--surface); border-radius: var(--r-card); overflow: hidden; }
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 14px 10px 16px;
+  color: inherit;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.2s ease;
+}
+.row + .row::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: var(--hair); background: var(--line); }
+.row + .row:has(> .w-ico)::before { left: 58px; }
+.row > .w-ico { width: 30px; height: 30px; border-radius: 8px; color: #FFFFFF; background: var(--accent); }
+.row > .w-ico svg { width: 19px; height: 19px; }
+.row > .w-ico .ico { stroke-width: 2; }
+.row > .w-ico.rad { background: var(--rad); }
+.row > .w-ico.indoor { background: var(--indoor); }
+.row > .w-ico.kraft { background: var(--kraft); }
+.row > .w-ico.food { background: var(--protein); }
+.row > .w-ico.hr { background: var(--hr); }
+a.row:active, button.row:active { background: var(--fill-strong); transition-duration: 0.05s; }
+@media (hover: hover) { a.row:hover { background: var(--fill); } }
+.row-text { display: grid; gap: 1px; flex: 1 1 auto; min-width: 0; }
+.row-t { font-size: var(--fs-row); font-weight: 400; letter-spacing: -0.012em; line-height: 1.3; overflow-wrap: anywhere; }
+.row-s { font-size: 0.875rem; color: var(--muted); letter-spacing: -0.002em; line-height: 1.35; }
+.row-s.plain { color: var(--muted); }
+.row-end { flex: none; text-align: right; font-size: var(--fs-small); color: var(--ink-2); font-weight: 600; letter-spacing: -0.006em; }
+.row-end small { display: block; font-weight: 400; color: var(--muted); font-size: var(--fs-caption); letter-spacing: 0; }
+button.row {
+  width: 100%;
+  border-radius: 0;
+  background: transparent;
+  min-height: 56px;
+  padding: 10px 14px 10px 16px;
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+}
+button.row:active:not(:disabled) { transform: none; background: var(--fill-strong); }
+@media (hover: hover) { button.row:hover:not(:disabled) { background: var(--fill); } }
+.row.muted .row-t { color: var(--muted); }
+.k-item { position: relative; }
+.k-item + .k-item::before { content: ""; position: absolute; z-index: 1; top: 0; left: 58px; right: 0; height: var(--hair); background: var(--line); }
+.page-top:not(:has(> :not([hidden]))) { display: none; }
+
+/* Rad: Wochenkacheln wie kleine Karten in Apple Health, Kopfzeile in der Farbe der Kategorie */
+.tiles { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 640px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.tile {
+  background: var(--surface);
+  border-radius: var(--r-tile);
+  padding: 14px 16px 16px;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+}
+.tile.hero { grid-column: 1 / -1; gap: 4px; }
+.tile .label { font-size: var(--fs-caption); font-weight: 600; letter-spacing: 0; color: var(--rad-text); }
+.tile .value { margin-top: 4px; font-weight: 700; font-size: 1.75rem; line-height: 1.12; letter-spacing: -0.015em; }
+.tile.hero .value { font-size: 2.25rem; }
+.tile .sub { margin-top: 2px; font-size: var(--fs-caption); line-height: 1.4; letter-spacing: 0; color: var(--muted); }
+.tile .split { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--track); margin-top: 8px; gap: 2px; }
+.tile .split i { display: block; height: 100%; }
+.split .s-rad { background: var(--rad); }
+.split .s-indoor { background: var(--indoor); }
+.delta { font-weight: 600; }
+.delta.up { color: var(--good-text); }
+.delta.down { color: var(--crit-text); }
+.delta.flat { color: var(--ink-2); }
+.meter { height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; }
+.meter > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.meter.done > span { background: var(--good); }
+.meter.crit > span { background: var(--crit); }
+
+/* Legenden und Diagramme */
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: var(--fs-caption); color: var(--ink-2); }
+.key { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }
+.sw.rad { background: var(--rad); }
+.sw.indoor { background: var(--indoor); }
+.sw.kraft { background: var(--kraft); }
+.sw.other { background: var(--other); }
+.sw.tssbar { background: var(--tssbar); }
+.sw.int1 { background: var(--int-1); }
+.sw.int2 { background: var(--int-2); }
+.sw.int3 { background: var(--int-3); }
+.sw.protein { background: var(--protein); }
+.sw.carbs { background: var(--carbs); }
+.sw.fat { background: var(--fat); }
+.sw.rest { background: var(--track); }
+.sw.dot { border-radius: 50%; background: var(--rad); }
+.sw.ring { border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 2px var(--rad); }
+.sw.line { width: 16px; height: 2px; border-radius: 1px; background: var(--ink-2); }
+.sw.line.ctl, .sw.line.cur { height: 3px; background: var(--rad); }
+.sw.line.atl { height: 3px; background: var(--atl); }
+.sw.line.prev { height: 3px; background: var(--other); }
+.sw.line.hr { height: 3px; background: var(--hr); }
+.sw.line.goal { height: 0; border-top: 2px dashed var(--ink-2); background: none; }
+.chart { width: 100%; min-height: 180px; position: relative; }
+.chart.sm { min-height: 110px; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.gw-top { stop-color: var(--rad); stop-opacity: 0.26; }
+.gw-bot { stop-color: var(--rad); stop-opacity: 0.02; }
+.g-grid { stroke: var(--grid); stroke-width: 1; }
+.g-axis { stroke: var(--axis); stroke-width: 1; }
+.g-tick { fill: var(--muted); font-size: 11.5px; font-family: var(--font); font-variant-numeric: tabular-nums; }
+.g-tick-strong { fill: var(--ink-2); font-size: 11.5px; font-weight: 700; font-family: var(--font); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.g-val { fill: var(--ink); font-size: 12px; font-weight: 700; font-family: var(--font); font-variant-numeric: tabular-nums; }
+.g-band-label { fill: var(--muted); font-size: 11px; font-weight: 600; font-family: var(--font); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.f-rad { fill: var(--rad); }
+.f-indoor { fill: var(--indoor); }
+.f-kraft { fill: var(--kraft); }
+.f-other { fill: var(--other); }
+.f-tss { fill: var(--tssbar); }
+.f-int1 { fill: var(--int-1); }
+.f-int2 { fill: var(--int-2); }
+.f-int3 { fill: var(--int-3); }
+.f-protein { fill: var(--protein); }
+.f-carbs { fill: var(--carbs); }
+.f-fat { fill: var(--fat); }
+.f-track { fill: var(--track); }
+.f-good-band { fill: var(--good-wash); }
+.f-crit-band { fill: var(--crit-wash); }
+.f-wash { fill: url(#gWash) var(--rad-wash); }
+.l-rad { fill: none; stroke: var(--rad); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.l-atl { fill: none; stroke: var(--atl); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.l-hr { fill: none; stroke: var(--hr); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.l-prev { fill: none; stroke: var(--other); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.l-ink { fill: none; stroke: var(--ink-2); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.l-ref { stroke: var(--ink-2); stroke-width: 1.25; stroke-dasharray: 4 3; }
+.l-thin { fill: none; stroke: var(--rad); stroke-width: 1.5; stroke-linejoin: round; opacity: 0.55; }
+.m-rad { fill: var(--rad); stroke: var(--surface); stroke-width: 2; }
+.m-atl { fill: var(--atl); stroke: var(--surface); stroke-width: 2; }
+.m-hr { fill: var(--hr); stroke: var(--surface); stroke-width: 2; }
+.m-prev { fill: var(--other); stroke: var(--surface); stroke-width: 2; }
+.m-ink { fill: var(--ink-2); stroke: var(--surface); stroke-width: 2; }
+.m-protein { fill: var(--protein); stroke: var(--surface); stroke-width: 2; }
+.xhair { stroke: var(--ink-2); stroke-width: 1; pointer-events: none; }
+.chart svg path, .chart svg rect:not(.hit):not(.hit-area), .chart svg text, .chart svg line, .chart svg polyline, .chart svg circle:not(.dot-hit) { pointer-events: none; }
+.hit { fill: transparent; cursor: default; }
+.hit:hover, .hit:focus { fill: var(--accent-wash); outline: none; }
+.hit-area { fill: transparent; cursor: crosshair; touch-action: pan-y; }
+.hit-area:focus { outline: none; stroke: var(--accent); stroke-width: 1; }
+.dot-flat { fill: var(--rad); stroke: var(--surface); stroke-width: 2; }
+.dot-hill { fill: var(--surface); stroke: var(--rad); stroke-width: 2; }
+.dot-hit { fill: transparent; cursor: default; }
+.dot-hit:focus { outline: none; stroke: var(--ink); stroke-width: 1.5; }
+.avg-line { fill: none; stroke: var(--ink-2); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+
+/* Kennzahlen */
+.form-sum { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: flex-start; }
+.stat { display: grid; gap: 0; }
+.stat .k { font-size: var(--fs-caption); font-weight: 600; color: var(--ink-2); }
+.stat .v { font-weight: 700; font-size: 1.5rem; line-height: 1.15; }
+.stat .v small { font-size: 0.875rem; font-weight: 600; color: var(--muted); margin-left: 2px; }
+.form-text { font-size: var(--fs-small); color: var(--ink-2); flex: 1 1 240px; min-width: 0; }
+.form-text .pill { margin-right: 4px; }
+.trace { display: grid; gap: 6px; }
+.trace-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+
+/* Fahrt im Detail */
+#rideBody { display: grid; gap: 16px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.ride-head { display: grid; gap: 4px; min-width: 0; }
+.ride-head .name { font-size: 1.3125rem; font-weight: 700; line-height: 1.22; overflow-wrap: anywhere; }
+.ride-head .meta { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: var(--fs-small); color: var(--ink-2); }
+.ride-head .meta a { font-weight: 600; text-decoration: none; }
+.kv { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (min-width: 640px) { .kv { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.kv > div { display: grid; gap: 2px; min-width: 0; background: var(--surface-2); border-radius: var(--r-inner); padding: 10px 12px; }
+.kv dt { font-size: var(--fs-foot); font-weight: 600; color: var(--muted); }
+.kv dd { margin: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.2; }
+.kv dd small { display: block; margin-top: 2px; font-size: var(--fs-foot); font-weight: 400; line-height: 1.35; color: var(--muted); }
+.zbars { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+.zbars li { display: grid; grid-template-columns: minmax(0, 8.5em) minmax(0, 1fr) auto; gap: 10px; align-items: center; font-size: var(--fs-small); }
+.zbars .zl { min-width: 0; }
+.zbars .zl b { font-weight: 600; }
+.zbars .zl span { display: block; font-size: var(--fs-foot); color: var(--muted); }
+.zbars .bar { height: 8px; border-radius: 999px; background: var(--track); position: relative; overflow: hidden; }
+.zbars .bar > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: var(--rad); }
+.zbars.hrz .bar > i { background: var(--hr); }
+.zbars .zv { font-size: var(--fs-caption); color: var(--ink-2); text-align: right; white-space: nowrap; }
+
+/* Leistung & FTP */
+.bests { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.bests li { display: grid; gap: 0; background: var(--surface-2); border-radius: var(--r-inner); padding: 8px 10px; min-width: 0; }
+.bests .k { font-size: var(--fs-foot); font-weight: 600; color: var(--muted); }
+.bests .v { font-size: 1.125rem; font-weight: 700; line-height: 1.25; white-space: nowrap; }
+.bests .v .small { font-size: var(--fs-foot); font-weight: 600; color: var(--muted); }
+.bests .s { font-size: var(--fs-foot); color: var(--muted); }
+.ftp-top { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: flex-end; }
+.ftp-num { font-weight: 700; font-size: 2.75rem; line-height: 1; letter-spacing: -0.02em; }
+.ftp-num small { font-size: 1.125rem; font-weight: 600; color: var(--muted); margin-left: 3px; }
+.ftp-side { display: grid; gap: 4px; font-size: var(--fs-small); color: var(--ink-2); }
+#ftpBox { display: grid; gap: 8px; }
+.zone-tables { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 640px) { .zone-tables { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.zone-tables table { font-size: var(--fs-caption); }
+.zone-tables caption { text-align: left; font-weight: 700; font-size: var(--fs-small); padding-bottom: 6px; color: var(--ink); }
+.zone-tables td, .zone-tables th { padding: 7px 6px; }
+
+/* Draußen: Ausdauer-Leiter */
+.ladder { display: grid; gap: 12px; }
+.road { position: relative; height: 74px; margin: 0 40px 0 14px; }
+.road-track { position: absolute; left: 0; right: 0; top: 34px; height: 10px; border-radius: 999px; background: var(--track); }
+.road-fill { position: absolute; left: 0; top: 34px; height: 10px; border-radius: 999px; background: var(--rad); }
+.stone { position: absolute; top: 0; transform: translateX(-50%); display: grid; justify-items: center; gap: 2px; }
+.stone-post {
+  width: 28px;
+  height: 30px;
+  border-radius: 14px 14px 6px 6px;
+  background: var(--surface);
+  border: 2px solid var(--axis);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.stone.done .stone-post { border-color: var(--good); color: var(--good-text); }
+.stone.next .stone-post { border-color: var(--rad); color: var(--ink); }
+.stone-label { margin-top: 18px; font-size: var(--fs-foot); color: var(--muted); white-space: nowrap; }
+.stone.next .stone-label { color: var(--ink); font-weight: 600; }
+.ladder-facts { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: var(--fs-small); align-items: baseline; }
+.ladder-facts b { font-size: 1.125rem; }
+.long-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.long-list li {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 9px 0;
+  border-top: var(--hair) solid var(--line);
+  font-size: var(--fs-small);
+  align-items: baseline;
+}
+.long-list li:first-child { border-top: 0; }
+
+/* Tabellen: Listen mit feinen Trennlinien */
+.table-wrap { overflow-x: auto; margin-inline: -4px; -webkit-overflow-scrolling: touch; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: var(--fs-small); }
+th {
+  text-align: left;
+  font-size: var(--fs-foot);
+  font-weight: 600;
+  color: var(--muted);
+  padding: 6px 8px;
+  border-bottom: var(--hair) solid var(--line);
+  white-space: nowrap;
+}
+td { padding: 10px 8px; border-bottom: var(--hair) solid var(--line); vertical-align: top; }
+tbody tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+td.date { white-space: nowrap; color: var(--ink-2); }
+tr.skipped td, tr.skipped td a { color: var(--muted); }
+#rideTable { min-width: 760px; }
+#rideTable tbody tr.pickable { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+@media (hover: hover) { #rideTable tbody tr.pickable:hover td { background: var(--fill); } }
+#rideTable tbody tr.pickable:active td { background: var(--fill-strong); }
+#rideTable tbody tr.sel td { background: var(--accent-wash); }
+#rideTable tbody tr.sel td:first-child { border-radius: 12px 0 0 12px; }
+#rideTable tbody tr.sel td:last-child { border-radius: 0 12px 12px 0; }
+#rideTable tbody tr:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+.src { font-size: 11px; font-weight: 600; color: var(--muted); margin-left: 3px; }
+.cat { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-foot); color: var(--muted); }
+.cat .sw { width: 8px; height: 8px; border-radius: 50%; }
+.act-name { font-weight: 600; color: var(--ink); text-decoration: none; }
+.flag { display: block; font-size: var(--fs-foot); color: var(--warn-text); margin-top: 2px; }
+.hr-no { color: var(--crit-text); font-weight: 600; }
+.qual { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.qual li { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 10px; font-size: var(--fs-small); }
+.qual .when { color: var(--ink-2); }
+.foot { display: grid; gap: 6px; font-size: var(--fs-caption); color: var(--muted); padding: 4px 8px; max-width: 72ch; }
+
+/* Wochen-Check */
+.coach-out { white-space: pre-wrap; font-size: var(--fs-body); line-height: 1.55; max-width: 66ch; }
+.coach-out.idle { color: var(--muted); font-size: var(--fs-small); }
+.skeleton { color: transparent !important; background: var(--fill); border-radius: 8px; }
+@media (prefers-reduced-motion: no-preference) { .skeleton { animation: breathe 1.6s ease-in-out infinite; } }
+
+/* VO2max im Detail */
+.vo2-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.vo2-main { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.vo2-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.vo2-num { font-weight: 700; font-size: 2.75rem; line-height: 1; letter-spacing: -0.02em; }
+.vo2-unit { font-size: 1rem; font-weight: 600; color: var(--muted); }
+.vo2-sub { font-size: var(--fs-small); color: var(--ink-2); line-height: 1.6; }
+.vo2-sub .pill { margin-right: 6px; }
+.vo2-note { font-size: var(--fs-small); color: var(--ink-2); max-width: 62ch; }
+.vo2-scale { display: grid; gap: 12px; min-width: 0; }
+.gauge { width: 100%; min-height: 96px; }
+.gauge svg { display: block; width: 100%; height: auto; overflow: visible; }
+.gauge svg text, .gauge svg path, .gauge svg line, .gauge svg rect:not(.g-hit), .gauge svg circle:not(.dot-hit) { pointer-events: none; }
+.g-seq1, .sw.seq1 { fill: var(--seq-1); background: var(--seq-1); }
+.g-seq2, .sw.seq2 { fill: var(--seq-2); background: var(--seq-2); }
+.g-seq3, .sw.seq3 { fill: var(--seq-3); background: var(--seq-3); }
+.g-seq4, .sw.seq4 { fill: var(--seq-4); background: var(--seq-4); }
+.g-seq5, .sw.seq5 { fill: var(--seq-5); background: var(--seq-5); }
+.g-range { fill: var(--range); }
+.g-halo { stroke: var(--surface); stroke-width: 5; stroke-linecap: round; }
+.g-marker { stroke: var(--ink); stroke-width: 2; stroke-linecap: round; }
+.g-dot { fill: var(--ink); stroke: var(--surface); stroke-width: 2; }
+.g-val-lg { fill: var(--ink); font-size: 15px; font-weight: 700; font-family: var(--font); }
+.g-hit { fill: transparent; cursor: default; }
+.g-hit:focus { outline: none; stroke: var(--ink); stroke-width: 1.5; }
+#vo2Table { min-width: 560px; }
+#vo2Table td.used { font-weight: 700; }
+/* VO2max-Verlauf (seit Version 10) */
+.l-goal { stroke: var(--good); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.l-est { fill: none; stroke: var(--other); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.m-est { fill: var(--other); stroke: var(--surface); stroke-width: 1.5; }
+.g-goal-label { fill: var(--good-text); font-size: 11px; font-weight: 600; font-family: var(--font); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.sw.est { width: 8px; height: 8px; border-radius: 50%; background: var(--other); }
+.sw.line.est { height: 3px; background: var(--other); }
+.sw.line.zgoal { height: 0; border-top: 2px dashed var(--good); background: none; }
+#vo2TrendChart { min-height: 230px; }
+.zspark { display: grid; gap: 2px; margin-top: -4px; }
+.zspark-k { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-foot); font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.zspark svg { display: block; width: 100%; height: auto; overflow: visible; }
+.zspark svg * { pointer-events: none; }
+.g-halo { paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+#vo2TrendSum { margin-bottom: 4px; }
+
+/* „So wird gerechnet“ */
+.method { font-size: var(--fs-small); border-top: var(--hair) solid var(--line); padding-top: 12px; }
+.method summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 600;
+  color: var(--accent-text);
+  -webkit-tap-highlight-color: transparent;
+}
+.method summary::-webkit-details-marker { display: none; }
+.method summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg) translateY(-2px);
+  transition: transform var(--dur) var(--ease);
+}
+.method[open] summary::after { transform: rotate(-135deg) translateY(-1px); }
+.method ul { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 6px; color: var(--ink-2); max-width: 74ch; }
+
+/* ---------- Kraft ---------- */
+.k-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px; align-items: center; }
+.k-big { font-size: 3rem; font-weight: 700; line-height: 1; letter-spacing: -0.02em; }
+.k-big small { font-size: 1.125rem; font-weight: 600; color: var(--muted); margin-left: 4px; letter-spacing: 0; }
+.k-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--surface-2); border-radius: var(--r-inner); padding: 12px 0; }
+.k-facts > div { display: grid; gap: 2px; padding-inline: 12px; border-left: var(--hair) solid var(--line); min-width: 0; }
+.k-facts > div:first-child { border-left: 0; }
+.k-facts .k { font-size: var(--fs-foot); font-weight: 600; color: var(--muted); }
+.k-facts .v { font-size: 1.125rem; font-weight: 700; white-space: nowrap; }
+.cal-wrap { overflow-x: auto; margin-inline: -4px; padding: 0 4px; }
+.cal { display: grid; gap: 4px; align-items: center; }
+.cal .dl { font-size: var(--fs-foot); color: var(--muted); padding-right: 4px; text-align: right; }
+.cal .wl { font-size: 10.5px; color: var(--muted); text-align: center; white-space: nowrap; }
+.cal .wl.now { color: var(--ink); font-weight: 700; }
+.cday {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  max-width: 100%;
+  border-radius: 7px;
+  background: var(--track);
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  min-height: 0 !important;
+}
+.cday.k { background: var(--kraft); }
+.cday.future { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.cday.today { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--ink); }
+.cday i { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); }
+.cday i.rad { background: var(--rad); }
+.cday i.indoor { background: var(--indoor); }
+.cday i.other { background: var(--other); }
+.k-list .row { min-height: 68px; }
+.k-sets { list-style: none; margin: 0; padding: 0 16px 14px 58px; display: grid; gap: 4px; font-size: var(--fs-caption); color: var(--ink-2); }
+.k-sets li { display: flex; justify-content: space-between; gap: 12px; }
+.k-sets b { font-weight: 600; color: var(--ink); }
+.ex-table td:first-child { font-weight: 600; }
+.mg { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.mg li { display: grid; grid-template-columns: minmax(0, 7.5em) minmax(0, 1fr) 4.5em; gap: 10px; align-items: center; font-size: var(--fs-small); }
+.mg .bar { position: relative; height: 10px; border-radius: 999px; background: var(--track); overflow: hidden; }
+.mg .bar .band { position: absolute; top: 0; bottom: 0; background: var(--kraft-wash); }
+.mg .bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: var(--kraft); }
+.mg .n { text-align: right; color: var(--ink-2); font-weight: 600; }
+.steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: var(--fs-small); color: var(--ink-2); max-width: 66ch; }
+
+/* ---------- Ernährung ---------- */
+.days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; background: var(--surface); border-radius: var(--r-card); padding: 10px; }
+.day {
+  display: grid !important;
+  justify-items: center;
+  gap: 2px;
+  min-height: 62px !important;
+  padding: 8px 0 !important;
+  border-radius: 999px !important;
+  background: transparent !important;
+  color: var(--ink-2) !important;
+}
+.day .wd { font-size: var(--fs-foot); font-weight: 600; color: var(--muted); }
+.day .dn { font-size: 1.0625rem; font-weight: 700; color: var(--ink); }
+.day .has { width: 5px; height: 5px; border-radius: 50%; background: var(--protein); }
+.day .has.none { background: transparent; }
+.day[aria-pressed="true"] { background: var(--accent-fill) !important; }
+.day[aria-pressed="true"] .wd, .day[aria-pressed="true"] .dn { color: var(--on-accent); }
+.day[aria-pressed="true"] .has { background: var(--on-accent); }
+.day.today:not([aria-pressed="true"]) .dn { color: var(--accent-text); }
+.f-hero { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 18px; align-items: center; }
+.f-center { font-size: 1.5rem; font-weight: 700; fill: var(--ink); font-family: var(--font); }
+.f-center-sub { font-size: 11px; font-weight: 600; fill: var(--muted); font-family: var(--font); }
+.macros { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; min-width: 0; }
+.macros li { display: grid; gap: 5px; }
+.macros .mt { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-caption); }
+.macros .mt b { font-weight: 600; color: var(--ink); }
+.macros .mt span { color: var(--muted); white-space: nowrap; }
+.macros .bar { height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; }
+.macros .bar i { display: block; height: 100%; border-radius: 999px; }
+.macros .bar i.protein { background: var(--protein); }
+.macros .bar i.carbs { background: var(--carbs); }
+.macros .bar i.fat { background: var(--fat); }
+.meals .row { min-height: 58px; }
+.meal-mac { font-size: var(--fs-caption); color: var(--muted); }
+.kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--surface-2); border-radius: var(--r-inner); padding: 12px 0; }
+.kpis > div { display: grid; gap: 2px; padding-inline: 12px; border-left: var(--hair) solid var(--line); min-width: 0; }
+.kpis > div:first-child { border-left: 0; }
+.kpis .k { font-size: var(--fs-foot); font-weight: 600; color: var(--muted); }
+.kpis .v { font-size: 1.125rem; font-weight: 700; white-space: nowrap; }
+.kpis .s { font-size: var(--fs-foot); color: var(--muted); }
+.kpis .v small, .k-facts .v small { font-size: 0.8125rem; font-weight: 600; color: var(--muted); margin-left: 2px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: var(--surface-2); font-size: var(--fs-caption); color: var(--ink-2); }
+.chip .sw { width: 8px; height: 8px; border-radius: 50%; }
+code, .mono { font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace; font-size: 0.86em; background: var(--surface-2); padding: 1px 6px; border-radius: 6px; overflow-wrap: anywhere; }
+
+/* ---------- Schlaf ---------- */
+.w-ico.sleep { color: var(--sleep); }
+.w-head:has(> .w-ico.sleep) .w-name { color: var(--sleep-text); }
+.r-sleep { stroke: var(--sleep); }
+.ring-svg .r-sleep-bg { stroke: var(--sleep); stroke-opacity: var(--ring-bg); }
+.day .has.sleep { background: var(--sleep); }
+.day[aria-pressed="true"] .has.sleep { background: var(--on-accent); }
+.s-deep, .sw.s-deep { background: var(--sl-deep); }
+.s-light, .sw.s-light, .s-asleep, .sw.s-asleep { background: var(--sl-light); }
+.s-rem, .sw.s-rem, .s-restless, .sw.s-restless { background: var(--sl-rem); }
+.s-wake, .sw.s-wake { background: var(--sl-wake); }
+.f-sl-deep { fill: var(--sl-deep); }
+.f-sl-light, .f-sl-asleep { fill: var(--sl-light); }
+.f-sl-rem, .f-sl-restless { fill: var(--sl-rem); }
+.f-sl-wake { fill: var(--sl-wake); }
+.f-lane { fill: var(--surface-2); }
+.f-sleep { fill: var(--sleep); }
+.f-sleep-soft { fill: var(--sleep); opacity: 0.42; }
+.l-step { stroke: var(--axis); stroke-width: 1; }
+.l-sleep { fill: none; stroke: var(--sleep); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.m-sleep { fill: var(--sleep); stroke: var(--surface); stroke-width: 2; }
+.sl-sum { display: grid; gap: 10px; min-width: 0; }
+.sl-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.sl-bar { display: flex; gap: 2px; height: 10px; border-radius: 999px; overflow: hidden; }
+.sl-bar i { display: block; height: 100%; min-width: 2px; }
+.sl-leg { gap: 4px 10px; font-size: var(--fs-foot); }
+.sl-leg .key { gap: 5px; }
+#slTable { min-width: 440px; }
+
+/* ---------- Home Assistant: Schrift aus der App, Einstellungen ---------- */
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 100 900; font-display: swap; src: url(/ioniq/static/vendor/inter.woff2) format("woff2"); }
+.row > .w-ico.set { background: var(--other); }
+.set-form { gap: 0; }
+.set-form h2 { padding: 18px 0 6px; }
+.set-form h2:first-child { padding-top: 0; }
+.set-form label { display: grid; grid-template-columns: minmax(0, 7em) minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 48px; border-bottom: var(--hair) solid var(--line); font-size: var(--fs-row); }
+.set-form input { font: inherit; font-size: 16px; width: 100%; min-width: 0; min-height: 44px; border: 0; padding: 0 4px; background: transparent; color: var(--ink); text-align: right; border-radius: 8px; }
+.set-form input:focus-visible { outline: 2px solid var(--focus); }
+.set-form small { font-size: var(--fs-caption); color: var(--muted); min-width: 1px; }
+.set-form p { padding: 10px 0; }
+
+/* ---------- Laufen ---------- */
+/* Lindgrün für die Kategorie, Laufband grau. Grün neben dem Indoor-Orange wäre bei Rot-Grün-Schwäche nicht zu unterscheiden */
+.w-ico.run { color: var(--run); }
+.w-ico.runband { color: var(--other); }
+.w-head:has(> .w-ico.run) .w-name { color: var(--run-text); }
+.row > .w-ico.run { color: #FFFFFF; background: var(--run); }
+.row > .w-ico.runband { color: #FFFFFF; background: var(--other); }
+#laufTiles .label { color: var(--run-text); }
+.split .s-run { background: var(--run); }
+.split .s-runband { background: var(--other); }
+.sw.run { background: var(--run); }
+.sw.runband { background: var(--other); }
+.sw.dot.run { background: var(--run); }
+.sw.line.run { height: 3px; background: var(--run); }
+.f-run { fill: var(--run); }
+.f-runband { fill: var(--other); }
+.l-run { fill: none; stroke: var(--run); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.m-run, .dot-run { fill: var(--run); stroke: var(--surface); stroke-width: 2; }
+.zbars.run .bar > i { background: var(--run); }
+#runLadder .road-fill { background: var(--run); }
+#runLadder .stone.next .stone-post { border-color: var(--run); }
+#runBody, #rZone { display: grid; gap: 16px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+#rVo2Table td.used { font-weight: 700; }
+.tile-link { color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; transition: transform 0.45s var(--ease); }
+.tile-link:active { transform: scale(0.97); transition-duration: 0.1s; }
+#runTable { min-width: 620px; }
+#runTable tbody tr.pickable { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+@media (hover: hover) { #runTable tbody tr.pickable:hover td { background: var(--fill); } }
+#runTable tbody tr.pickable:active td { background: var(--fill-strong); }
+#runTable tbody tr.sel td { background: var(--accent-wash); }
+#runTable tbody tr.sel td:first-child { border-radius: 12px 0 0 12px; }
+#runTable tbody tr.sel td:last-child { border-radius: 0 12px 12px 0; }
+#runTable tbody tr:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+
+/* ---------- Tab-Leiste unten: schwebende Kapsel aus Glas wie in iOS 26, die Auswahl gleitet von Tab zu Tab ---------- */
+.tabbar {
+  position: fixed;
+  z-index: 9;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  transform: translateX(-50%);
+  width: min(520px, calc(100vw - 2 * max(12px, env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px))));
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--glass-tint), var(--glass);
+  -webkit-backdrop-filter: blur(24px) saturate(190%);
+  backdrop-filter: blur(24px) saturate(190%);
+  box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 var(--hair) var(--glass-hair), var(--glass-shadow);
+  isolation: isolate;
+}
+.tabbar::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / 6);
+  border-radius: 999px;
+  background: var(--tab-active);
+  box-shadow: inset 0 0.5px 0 var(--glass-edge);
+  transition: transform 0.5s var(--ease);
+}
+.tabbar:has(> .tab:nth-child(2)[aria-current="page"])::before { transform: translateX(100%); }
+.tabbar:has(> .tab:nth-child(3)[aria-current="page"])::before { transform: translateX(200%); }
+.tabbar:has(> .tab:nth-child(4)[aria-current="page"])::before { transform: translateX(300%); }
+.tabbar:has(> .tab:nth-child(5)[aria-current="page"])::before { transform: translateX(400%); }
+.tabbar:has(> .tab:nth-child(6)[aria-current="page"])::before { transform: translateX(500%); }
+.tab {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 1px;
+  min-height: 54px;
+  padding: 6px 2px 5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.1;
+  color: var(--ink);
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 0.2s ease, transform 0.4s var(--ease);
+}
+.tab svg { width: 25px; height: 25px; }
+.tab .ico { stroke-width: 1.9; }
+.tab[aria-current="page"] { color: var(--accent); }
+.tab[aria-current="page"] .ico { stroke-width: 2.3; }
+.tab:active { transform: scale(0.92); transition-duration: 0.1s; }
+@supports not selector(:has(*)) {
+  .tabbar::before { display: none; }
+  .tab[aria-current="page"] { background: var(--tab-active); }
+}
+
+/* Tooltip: kleine Glaskarte */
+.tip {
+  position: fixed;
+  z-index: 20;
+  pointer-events: none;
+  background: var(--glass-tint), var(--glass);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  color: var(--ink);
+  border-radius: 14px;
+  box-shadow: inset 0 0.5px 0 var(--glass-edge), inset 0 0 0 var(--hair) var(--glass-hair), var(--glass-shadow);
+  padding: 10px 13px;
+  font-size: var(--fs-caption);
+  letter-spacing: 0;
+  line-height: 1.45;
+  max-width: 270px;
+}
+.tip b { font-weight: 700; }
+.tip .row { display: flex; align-items: center; gap: 6px; min-height: 0; padding: 0; }
+.tip .row::before { display: none; }
+.tip .row span:last-child { margin-left: auto; padding-left: 12px; font-weight: 600; }
+.tip .row .sw.line { width: 12px; }
+@media (prefers-reduced-motion: no-preference) { .tip { animation: tip-in 0.24s var(--ease) both; } }
+@keyframes tip-in { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
+
+/* Zahlen gerundet wie in Apple Health (auf Apple-Geräten SF Pro Rounded), Einheiten in der normalen Schrift */
+.gval-num, .w-val, .tile .value, .k-big, .ftp-num, .vo2-num, .stat .v, .kv dd, .bests .v, .k-facts .v, .kpis .v, .gstat .v,
+.ring-legend .val, .ladder-facts b, .day .dn, .f-center, .g-val, .g-val-lg { font-family: var(--font-num); }
+:is(.w-val, .tile .value, .k-big, .ftp-num, .stat .v, .kv dd, .bests .v, .k-facts .v, .kpis .v, .gstat .v, .ring-legend .val) :is(small, .small) { font-family: var(--font); }
+.chart svg, .gauge svg { letter-spacing: 0; }
+.legend, th, .foot, .chip, .cat, .src, .flag, .stone-label, .meal-mac, .cal .dl, .cal .wl, .day .wd, .macros .mt, .zbars .zl span, .zbars .zv, .kv dt, .kv dd small, .bests .k, .bests .s, .k-facts .k, .kpis .k, .kpis .s { letter-spacing: 0; }
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .tabbar, .tip, .icon-btn { background: var(--glass-solid); }
+  .appbar::before { background: var(--bg); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .tabbar, .tip, .icon-btn { background: var(--glass-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .appbar::before { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; -webkit-mask-image: none; mask-image: none; inset: 0; }
+}
+@media (prefers-contrast: more) {
+  .tabbar, .tip, .icon-btn { box-shadow: 0 0 0 1px var(--axis), var(--glass-shadow); }
+  .card, .tile, .widget, .group, .days { box-shadow: 0 0 0 1px var(--line); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; }
+  .gbar-fill { transition: none; }
+}
+@media (max-width: 380px) {
+  .card { padding: 14px; }
+  .card-link { margin: 0 -14px -14px; padding-inline: 14px; }
+  .gval-num { font-size: 2.75rem; }
+  .ring-svg { width: 112px; height: 112px; }
+  .rings, .f-hero, .k-hero { gap: 14px; }
+  .tab { font-size: 9.5px; letter-spacing: -0.01em; }
+}
+</style>
+</head>
+<body>
+<svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="gWash" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" class="gw-top"></stop>
+      <stop offset="1" class="gw-bot"></stop>
+    </linearGradient>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.6 12 4l8 6.6V19a1.6 1.6 0 0 1-1.6 1.6H15v-5.4H9v5.4H5.6A1.6 1.6 0 0 1 4 19z"/></symbol>
+    <symbol id="i-bike" viewBox="0 0 24 24"><circle cx="5.5" cy="16.5" r="3.6"/><circle cx="18.5" cy="16.5" r="3.6"/><path d="M5.5 16.5 9 9h7l2.5 7.5M9 9l2.6 7.5H5.5M11.6 16.5 16 9M7.6 6.4h3M15 6.2h2.6"/></symbol>
+    <symbol id="i-run" viewBox="0 0 24 24"><circle cx="15.2" cy="4.7" r="1.9"/><path d="M6 10.4l3.4-2.5 4.3.9-2.6 5 3.5 2.6-.9 4.4M11.1 13.8l-1.5 3.1-4.8.5M13.7 8.8l1.9 2.9 3.4.3"/></symbol>
+    <symbol id="i-dumbbell" viewBox="0 0 24 24"><rect x="4.6" y="7" width="3.4" height="10" rx="1.3"/><rect x="16" y="7" width="3.4" height="10" rx="1.3"/><path d="M2.4 10.4v3.2M21.6 10.4v3.2M8 12h8"/></symbol>
+    <symbol id="i-food" viewBox="0 0 24 24"><path d="M5 3.5v4.6a2.2 2.2 0 0 0 2.2 2.2h0a2.2 2.2 0 0 0 2.2-2.2V3.5M7.2 3.5v17M16.6 20.5V3.5c-2.3 1.5-3.4 4.3-3.4 7.6v2.6h3.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.6 14.4A7.8 7.8 0 0 1 9.6 4.4a7.8 7.8 0 1 0 10 10z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.6 12a7.6 7.6 0 1 1-2.23-5.37"/><path d="M19.6 4.4v4.4h-4.4"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9.5 5.5 16 12l-6.5 6.5"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 19.6s-7.2-4.4-7.2-10A4.1 4.1 0 0 1 12 6.9a4.1 4.1 0 0 1 7.2 2.7c0 5.6-7.2 10-7.2 10z"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4.4 16.6a7.6 7.6 0 1 1 15.2 0"/><path d="M12 16.6l3.8-4.2"/><circle cx="12" cy="16.6" r="1.2"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4.2"/><circle cx="12" cy="12" r="0.9"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.6c.6 4.3 2.3 6 6.4 6.4-4.1.6-5.8 2.3-6.4 6.4-.6-4.1-2.3-5.8-6.4-6.4 4.1-.4 5.8-2.1 6.4-6.4zM18.4 15.4c.3 1.7.9 2.3 2.4 2.5-1.5.3-2.1.9-2.4 2.5-.3-1.6-.9-2.2-2.4-2.5 1.5-.2 2.1-.8 2.4-2.5z"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3.4 5.6 13.4h5.6l-1 7.2 7.4-10h-5.6z"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12.4h4l2.2-4.6 3.4 9 2.2-4.4H21"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 7.6V12l3 2.1"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 5.2 4.2 7.1v11.8L9 17l6 2 4.8-1.9V5.3L15 7.2zM9 5.2V17M15 7.2V19"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.8" cy="6.5" r="0.9"/><circle cx="4.8" cy="12" r="0.9"/><circle cx="4.8" cy="17.5" r="0.9"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.4 5.2 6.2v5.4c0 4.1 2.9 7.6 6.8 9 3.9-1.4 6.8-4.9 6.8-9V6.2z"/><path d="m9.2 12 2 2 3.8-3.9"/></symbol>
+    <symbol id="i-cal" viewBox="0 0 24 24"><rect x="4" y="5.4" width="16" height="14.6" rx="3.2"/><path d="M4 10h16M8.4 3.4v3.8M15.6 3.4v3.8"/></symbol>
+    <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 3.6s5.8 6.2 5.8 10.2a5.8 5.8 0 0 1-11.6 0C6.2 9.8 12 3.6 12 3.6z"/></symbol>
+  </defs>
+</svg>
+
+<header class="appbar" id="appbar">
+  <div class="appbar-in">
+    <button type="button" class="icon-btn back" id="backBtn" aria-label="Zurück" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-back"></use></svg></button>
+    <span class="appbar-tt" aria-hidden="true"><span class="appbar-title" id="appTitle">Heute</span><span class="appbar-sub" id="appSub"></span></span>
+    <button type="button" class="icon-btn" id="refreshBtn" aria-label="Aktualisieren"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-refresh"></use></svg></button>
+  </div>
+</header>
+
+<div class="app">
+  <div class="hero-title" id="heroTitle">
+    <h1 id="bigTitle">Heute</h1>
+    <div class="big-row">
+      <p class="big-sub" id="bigSub"></p>
+      <span class="sync-chip" aria-live="polite"><span class="sync-dot" id="syncDot"></span><span id="syncText">Verbinde mit Strava …</span></span>
+    </div>
+  </div>
+
+  <div class="page-top" style="display:grid;gap:10px;margin-bottom:12px">
+    <div class="msg info" id="pageMsg">
+      <p id="pageMsgText">Deine Daten werden geladen. Beim ersten Öffnen dauert es länger, weil Strava nur 100 Abrufe je Viertelstunde erlaubt.</p>
+      <button type="button" id="pageMsgBtn" hidden>Erneut versuchen</button>
+    </div>
+    <p class="loadline" id="loadLine" hidden></p>
+  </div>
+
+  <main id="main">
+
+    <!-- ===================== HEUTE ===================== -->
+    <section class="page" id="p-heute" aria-label="Heute">
+      <section class="card goal-card" id="ziel" aria-labelledby="zielTitle">
+        <div class="w-head">
+          <span class="w-ico accent"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-gauge"></use></svg></span>
+          <h2 id="zielTitle" class="w-name">VO2max</h2>
+          <span class="small muted" id="zielGoal">Ziel</span>
+        </div>
+        <div class="goal-grid">
+          <div class="gval">
+            <div class="gval-row" id="zielValue"><span class="gval-num skeleton">00,0</span><span class="gval-unit">ml/kg/min</span></div>
+            <p class="gval-sub" id="zielSub">Wird geladen …</p>
+          </div>
+          <div class="gside">
+            <div class="gbar" id="zielBar" role="progressbar" aria-label="Weg zum VO2max-Ziel" >
+              <div class="gbar-track"><span class="gbar-fill" id="zielFill"></span></div>
+              <div class="gbar-scale"><span id="zielStart"></span><span class="mid" id="zielLeft"></span><span id="zielEnd"></span></div>
+            </div>
+            <div class="gstats">
+              <div class="gstat"><span class="k">Beste Minute</span><span class="v skeleton" id="zMap">000 W</span><span class="s" id="zMapSub">&nbsp;</span></div>
+              <div class="gstat"><span class="k">FTP</span><span class="v skeleton" id="zFtp">000 W</span><span class="s" id="zFtpSub">&nbsp;</span></div>
+              <div class="gstat"><span class="k">Nächster Test</span><span class="v skeleton" id="zNext">00.00.</span><span class="s" id="zNextSub">&nbsp;</span></div>
+            </div>
+          </div>
+        </div>
+        <div class="zspark" id="zielSpark" hidden>
+          <div class="zspark-k"><span id="zielSparkFrom">Verlauf</span><span id="zielSparkTo"></span></div>
+          <div id="zielSparkChart"></div>
+        </div>
+        <a class="card-link" href="#rad-vo2">VO2max im Detail<svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+      </section>
+
+      <section class="card" id="ziele" aria-labelledby="zieleTitle">
+        <div class="w-head">
+          <span class="w-ico accent"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-target"></use></svg></span>
+          <h2 id="zieleTitle" class="w-name">Wochenziele</h2>
+          <span class="small muted" id="weekShort"></span>
+        </div>
+        <div class="rings">
+          <svg class="ring-svg" id="ringsSvg" viewBox="0 0 132 132" role="img" aria-label="Wochenziele werden geladen"></svg>
+          <ul class="ring-legend" id="ringsLegend">
+            <li><span class="dot rad"></span><span class="lbl">Radzeit</span><span class="val skeleton">0,0 / 4 h</span></li>
+            <li><span class="dot kraft"></span><span class="lbl">Kraft</span><span class="val skeleton">0 / 2</span></li>
+          </ul>
+        </div>
+        <ul class="mini-goals" id="goals"></ul>
+      </section>
+
+      <div class="widgets">
+        <a class="widget w-wide" href="#rad-zonen" id="wZone">
+          <div class="w-head">
+            <span class="w-ico rad"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-target"></use></svg></span>
+            <span class="w-name">Zone 2</span>
+            <svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg>
+          </div>
+          <div id="wZoneBody"><p class="w-sub">Wird geladen …</p></div>
+        </a>
+        <a class="widget w-wide" href="#schlaf" id="wSleep">
+          <div class="w-head">
+            <span class="w-ico sleep"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-moon"></use></svg></span>
+            <span class="w-name">Schlaf</span>
+            <svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg>
+          </div>
+          <div id="wSleepBody"><p class="w-sub">Wird geladen …</p></div>
+        </a>
+        <a class="widget w-wide" href="#essen" id="wFood">
+          <div class="w-head">
+            <span class="w-ico food"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-food"></use></svg></span>
+            <span class="w-name">Ernährung heute</span>
+            <svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg>
+          </div>
+          <div id="wFoodBody"><p class="w-sub">Wird geladen …</p></div>
+        </a>
+        <a class="widget" href="#rad-form" id="wForm">
+          <div class="w-head">
+            <span class="w-ico rad"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"></use></svg></span>
+            <span class="w-name">Form</span>
+            <svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg>
+          </div>
+          <div class="w-val skeleton" id="wFormVal">00</div>
+          <p class="w-sub" id="wFormSub">&nbsp;</p>
+        </a>
+        <a class="widget" href="#kraft" id="wKraft">
+          <div class="w-head">
+            <span class="w-ico kraft"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-dumbbell"></use></svg></span>
+            <span class="w-name">Kraft</span>
+            <svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg>
+          </div>
+          <div class="w-val skeleton" id="wKraftVal">0 / 2</div>
+          <p class="w-sub" id="wKraftSub">&nbsp;</p>
+        </a>
+        <a class="widget w-wide" href="#rad-fahrt" id="wRide">
+          <div class="w-head">
+            <span class="w-ico indoor" id="wRideIco"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-bike"></use></svg></span>
+            <span class="w-name">Letzte Fahrt</span>
+            <svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg>
+          </div>
+          <div id="wRideBody"><p class="w-sub">Wird geladen …</p></div>
+        </a>
+      </div>
+
+      <nav class="group" aria-label="Einstellungen">
+        <a class="row" href="#einstellungen"><span class="w-ico set"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-target"></use></svg></span><span class="row-text"><span class="row-t">Einstellungen</span><span class="row-s" id="sumSet">VO2max-Ziel, Pulszonen und Wochenziele</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+      </nav>
+
+      <section class="card" id="coachCard" aria-labelledby="coachTitle" hidden>
+        <div class="w-head">
+          <span class="w-ico accent"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-spark"></use></svg></span>
+          <h2 id="coachTitle" class="w-name">Wochen-Check von Claude</h2>
+        </div>
+        <p class="coach-out idle" id="coachOut" aria-live="polite">Claude schaut sich Rad, Kraft, Ernährung und Schlaf der letzten Wochen an und schlägt dir die nächste Einheit vor.</p>
+        <div><button type="button" class="btn-primary" id="coachBtn" disabled>Woche bewerten</button></div>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-einstellungen" aria-label="Einstellungen" hidden>
+      <form class="card set-form" id="setForm" autocomplete="off">
+        <h2>VO2max</h2>
+        <label><span>Start</span><input id="setStart" inputmode="decimal" required><small>ml/kg/min</small></label>
+        <label><span>Ziel</span><input id="setGoal" inputmode="decimal" required><small>ml/kg/min</small></label>
+        <label><span>Bis wann</span><input id="setWhen" maxlength="30" placeholder="z. B. Mitte März"><small></small></label>
+        <label><span>Ramp Tests</span><input id="setTests" placeholder="21.11.2026, 19.12.2026"><small></small></label>
+        <h2>Puls</h2>
+        <label><span>HFmax</span><input id="setHr" inputmode="numeric" required><small>bpm</small></label>
+        <label><span>Zone 1 bis</span><input id="setZ0" inputmode="numeric" required><small>bpm</small></label>
+        <label><span>Zone 2 bis</span><input id="setZ1" inputmode="numeric" required><small>bpm</small></label>
+        <label><span>Zone 3 bis</span><input id="setZ2" inputmode="numeric" required><small>bpm</small></label>
+        <label><span>Zone 4 bis</span><input id="setZ3" inputmode="numeric" required><small>bpm</small></label>
+        <p class="small muted">Stehen in Strava eigene Pulszonen, gelten die. Misst Strava auf dem Rad einen höheren Puls als die HFmax, gilt der.</p>
+        <h2>Wochenziele</h2>
+        <label><span>Radzeit</span><input id="setHours" inputmode="decimal" required><small>Stunden</small></label>
+        <label><span>Kraft</span><input id="setStrength" inputmode="numeric" required><small>Einheiten</small></label>
+        <p class="note" id="setMsg" role="status" aria-live="polite"></p>
+        <div><button type="submit" class="btn-primary" id="setSave">Speichern</button></div>
+      </form>
+    </section>
+
+    <!-- ===================== RAD ===================== -->
+    <section class="page" id="p-rad" aria-label="Rennrad" hidden>
+      <div class="sec"><span>Diese Woche</span><span class="aside" id="weekRange"></span></div>
+      <div class="tiles" id="tiles">
+        <div class="tile hero"><span class="label">Radzeit</span><span class="value skeleton">0,0 h</span><span class="sub skeleton">Ziel 4 h</span></div>
+        <div class="tile"><span class="label">Trainingslast</span><span class="value skeleton">000</span><span class="sub skeleton">TSS</span></div>
+        <div class="tile"><span class="label">Form</span><span class="value skeleton">00</span><span class="sub skeleton">Fitness</span></div>
+        <div class="tile"><span class="label">FTP</span><span class="value skeleton">000 W</span><span class="sub skeleton">W/kg</span></div>
+        <div class="tile"><span class="label">Zone-2-Watt</span><span class="value skeleton">00 W</span><span class="sub skeleton">Puls</span></div>
+      </div>
+
+      <div class="sec"><span>Letzte Fahrten</span></div>
+      <div class="group" id="radLast">
+        <div class="row"><span class="row-text"><span class="row-t skeleton">Fahrten werden geladen</span><span class="row-s skeleton">Strava</span></span></div>
+      </div>
+
+      <div class="sec"><span>Auswertungen</span></div>
+      <nav class="group" aria-label="Auswertungen">
+        <a class="row" href="#rad-zonen"><span class="w-ico rad"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-target"></use></svg></span><span class="row-text"><span class="row-t">Meine Zonen</span><span class="row-s" id="sumZonen">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+        <a class="row" href="#rad-form"><span class="w-ico rad"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"></use></svg></span><span class="row-text"><span class="row-t">Fitness &amp; Form</span><span class="row-s" id="sumForm">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+        <a class="row" href="#rad-leistung"><span class="w-ico rad"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-bolt"></use></svg></span><span class="row-text"><span class="row-t">Leistung &amp; FTP</span><span class="row-s" id="sumLeistung">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+        <a class="row" href="#rad-zone2"><span class="w-ico rad"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-pulse"></use></svg></span><span class="row-text"><span class="row-t">Zone 2 &amp; Intensität</span><span class="row-s" id="sumZone2">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+        <a class="row" href="#rad-umfang"><span class="w-ico rad"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-clock"></use></svg></span><span class="row-text"><span class="row-t">Trainingsstunden</span><span class="row-s" id="sumUmfang">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+        <a class="row" href="#rad-vo2"><span class="w-ico rad"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-gauge"></use></svg></span><span class="row-text"><span class="row-t">VO2max im Detail</span><span class="row-s" id="sumVo2">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+        <a class="row" href="#rad-draussen"><span class="w-ico rad"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-map"></use></svg></span><span class="row-text"><span class="row-t">Draußen</span><span class="row-s" id="sumDraussen">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+        <a class="row" href="#rad-fahrten"><span class="w-ico rad"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-list"></use></svg></span><span class="row-text"><span class="row-t">Alle Radeinheiten</span><span class="row-s" id="sumFahrten">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+        <a class="row" href="#rad-daten"><span class="w-ico rad"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-shield"></use></svg></span><span class="row-text"><span class="row-t">Datenqualität</span><span class="row-s" id="sumDaten">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+      </nav>
+    </section>
+
+    <section class="page sub" id="p-rad-fahrt" aria-label="Fahrt im Detail" hidden>
+      <section class="card" id="fahrt" aria-labelledby="rideTitle">
+        <h2 id="rideTitle" class="sr">Fahrt im Detail</h2>
+        <label class="pick" for="rideSel"><span class="sr">Fahrt auswählen</span><select id="rideSel" hidden></select></label>
+        <div id="rideBody"><p class="empty">Wird geladen …</p></div>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-rad-fahrten" aria-label="Alle Radeinheiten" hidden>
+      <section class="card" id="fahrten" aria-labelledby="ridesTitle">
+        <div class="card-head"><h2 id="ridesTitle">Radeinheiten</h2><span class="hint">Zeile antippen für die Details</span></div>
+        <div class="table-wrap"><table id="rideTable"><tbody><tr><td class="muted">Wird geladen …</td></tr></tbody></table></div>
+        <p class="small muted">TSS: <b>W</b> aus Watt, <b>HF</b> aus dem Puls, <b>≈</b> geschätzt aus der Dauer. EF und Drift gibt es ab 20 bzw. 40 Minuten mit Watt und Puls.</p>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-rad-form" aria-label="Fitness und Form" hidden>
+      <section class="card" id="form" aria-labelledby="formTitle">
+        <div class="card-head"><h2 id="formTitle">Fitness &amp; Ermüdung</h2><button type="button" id="pmcTableBtn" aria-pressed="false">Als Tabelle</button></div>
+        <div class="form-sum" id="formSum"><p class="empty">Wird geladen …</p></div>
+        <div class="legend">
+          <span class="key"><span class="sw line ctl"></span>Fitness, Schnitt über 42 Tage</span>
+          <span class="key"><span class="sw line atl"></span>Ermüdung, Schnitt über 7 Tage</span>
+          <span class="key"><span class="sw tssbar"></span>TSS pro Tag</span>
+        </div>
+        <div class="chart" id="pmcChart"></div>
+        <div class="trace-head"><h3>Form</h3><span class="small muted">Fitness minus Ermüdung vom Vortag</span></div>
+        <div class="chart sm" id="tsbChart"></div>
+        <div class="table-wrap" id="pmcTableWrap" hidden></div>
+        <details class="method">
+          <summary>So wird gerechnet</summary>
+          <ul>
+            <li><b>TSS</b> (Trainingslast) misst eine Einheit: 1 Stunde genau an der FTP ergibt 100. Mit Watt vom Kickr: Dauer × NP × IF / FTP. Die Last wächst also mit Dauer und Intensität.</li>
+            <li><b>Ohne Watt, mit Puls</b> (Ausfahrten draußen, Spinning): Puls-Last nach Banister (TRIMP), so skaliert, dass 1 Stunde am Schwellenpuls 100 ergibt. Annahmen: Ruhepuls 60, Schwellenpuls 165 (aus den Einstellungen, grob 160–170), HFmax wie bei der VO2max.</li>
+            <li><b>Ohne Watt und Puls</b> (ältere Fahrten): geschätzt aus der Dauer, draußen mit 56 TSS pro Stunde (mittelhart), Spinning mit 42 pro Stunde. In der Tabelle mit ≈ markiert.</li>
+            <li><b>Fitness</b> ist der Schnitt der täglichen TSS über rund 42 Tage, <b>Ermüdung</b> über 7 Tage. <b>Form</b> ist Fitness minus Ermüdung vom Vortag. Negativ heißt belastet, positiv ausgeruht. Zwischen −10 und −30 wächst die Fitness, unter −30 wird es zu viel.</li>
+            <li>Die Rechnung beginnt mit deiner ersten Aktivität im Zeitraum bei 0, die ersten Wochen sind also eher zu niedrig. Solange die FTP nur geschätzt ist, ist die Last der Kickr-Fahrten ungenau.</li>
+          </ul>
+        </details>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-rad-leistung" aria-label="Leistung und FTP" hidden>
+      <section class="card" aria-labelledby="curveTitle">
+        <div class="card-head">
+          <h2 id="curveTitle">Leistungskurve</h2>
+          <div class="seg" role="group" aria-label="Einheit der Leistungskurve">
+            <button type="button" id="curveW" aria-pressed="true">W</button>
+            <button type="button" id="curveKg" aria-pressed="false">W/kg</button>
+          </div>
+        </div>
+        <p class="small muted">Beste Durchschnittsleistung je Dauer aus allen Fahrten mit Leistungsmesser</p>
+        <div class="legend" id="curveLegend"></div>
+        <div class="chart" id="curveChart"><p class="empty">Wird geladen …</p></div>
+        <ul class="bests" id="curveBests"></ul>
+      </section>
+      <section class="card" aria-labelledby="ftpTitle">
+        <div class="card-head"><h2 id="ftpTitle">FTP &amp; Zonen</h2><span class="hint" id="ftpHint"></span></div>
+        <div id="ftpBox"><p class="empty">Wird geladen …</p></div>
+        <div class="zone-tables">
+          <div class="table-wrap"><table id="pzTable"></table></div>
+          <div class="table-wrap"><table id="hzTable"></table></div>
+        </div>
+        <a class="card-link" href="#rad-zonen">Meine Zonen: Zeit in Zonen und Watt je Pulszone<svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-rad-zonen" aria-label="Meine Zonen" hidden>
+      <section class="card" aria-labelledby="zHeroTitle">
+        <div class="card-head"><h2 id="zHeroTitle">Zone 2</h2><span class="hint" id="zHeroHint"></span></div>
+        <div id="zHero"><p class="empty">Wird geladen …</p></div>
+      </section>
+      <section class="card" aria-labelledby="zHrTitle">
+        <div class="card-head"><h2 id="zHrTitle">Pulszonen</h2><span class="hint" id="zHrHint"></span></div>
+        <div class="table-wrap"><table id="zHrTable"></table></div>
+        <div id="zTime"></div>
+      </section>
+      <section class="card" aria-labelledby="zPwTitle">
+        <div class="card-head"><h2 id="zPwTitle">Watt je Pulszone</h2><span class="hint">Fahrten mit Watt und Puls, letzte 6 Wochen</span></div>
+        <div class="table-wrap"><table id="zPwTable"></table></div>
+        <p class="small muted" id="zPwNote"></p>
+        <details class="method">
+          <summary>So wird gerechnet</summary>
+          <ul>
+            <li><b>Pulszonen</b> aus den Einstellungen, solange in Strava keine eigenen Zonen stehen. Trägst du sie dort ein, nimmt das Dashboard automatisch die aus Strava.</li>
+            <li><b>Zeit in Zonen:</b> sekundengenau aus dem Pulsverlauf jeder Radeinheit, nur Fahrten mit Puls. Krafttraining zählt nicht mit. „Diese Woche“ ab Montag, „Letzte 4 Wochen“ mit den drei Wochen davor.</li>
+            <li><b>Kickr-Watt für Zone 2:</b> aus der letzten gleichmäßigen Grundlagenfahrt (mindestens 20 Minuten, Ø Puls ab Minute 5 in Zone 2, VI bis 1,15), auf 5 W gerundet. Ohne solche Fahrt der Median aus „Watt je Pulszone“.</li>
+            <li><b>Watt je Pulszone:</b> alle Fahrten mit Watt und Puls der letzten 6 Wochen in 15-Sekunden-Schritten, ohne die ersten 5 Minuten und nur beim Treten (über 20 W). Typisch ist der Median, die Spanne die mittlere Hälfte der Werte.</li>
+            <li><b>Genauer</b> werden die Zonen mit einem Schwellentest: 30 Minuten so hart wie gleichmäßig möglich, Zone 2 = 81–89 % vom Ø-Puls der letzten 20 Minuten (Friel).</li>
+          </ul>
+        </details>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-rad-zone2" aria-label="Zone 2 und Intensität" hidden>
+      <section class="card" aria-labelledby="baseTitle">
+        <div class="card-head"><h2 id="baseTitle">Zone-2-Fortschritt</h2><span class="hint">mehr Watt bei gleichem Puls</span></div>
+        <div id="baseSum"><p class="empty">Wird geladen …</p></div>
+        <div class="chart sm" id="baseChart"></div>
+        <ul class="long-list" id="baseList"></ul>
+        <details class="method">
+          <summary>So wird gerechnet</summary>
+          <ul>
+            <li><b>Grundlagenfahrt:</b> mit Watt und Puls, mindestens 20 Minuten, Ø Puls ab Minute 5 zwischen 5 unter und der Obergrenze deiner Zone 2, gleichmäßig (VI bis 1,15). Ideal ist Zone 2 im ERG-Modus.</li>
+            <li><b>EF</b> (Effizienz) = NP ÷ Ø Puls ab Minute 5. Steigt sie über die Wochen, trittst du bei gleichem Puls mehr Watt.</li>
+            <li><b>Drift</b> ab 40 Minuten: ab Minute 10 in zwei Hälften geteilt, Watt pro Herzschlag der zweiten Hälfte gegen die erste. Unter 5 % ist die Grundlage für diese Dauer gut.</li>
+          </ul>
+        </details>
+      </section>
+      <section class="card" aria-labelledby="intTitle">
+        <div class="card-head"><h2 id="intTitle">Intensität pro Woche</h2><button type="button" id="intTableBtn" aria-pressed="false">Als Tabelle</button></div>
+        <div class="legend" id="intLegend">
+          <span class="key"><span class="sw int1"></span>locker (Zone 1–2)</span>
+          <span class="key"><span class="sw int2"></span>mittel (Zone 3)</span>
+          <span class="key"><span class="sw int3"></span>hart (Zone 4–5)</span>
+        </div>
+        <div class="chart" id="intChart"><p class="empty">Wird geladen …</p></div>
+        <div class="table-wrap" id="intTableWrap" hidden></div>
+        <p class="small muted" id="intNote">Nach Puls, bei Fahrten ohne Puls nach Watt. Ziel aus deinem Plan: rund 80 % locker, möglichst wenig mittel.</p>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-rad-umfang" aria-label="Trainingsstunden" hidden>
+      <section class="card" id="umfang" aria-labelledby="volTitle">
+        <div class="card-head"><h2 id="volTitle">Stunden pro Woche</h2><button type="button" id="volTableBtn" aria-pressed="false">Als Tabelle</button></div>
+        <div class="legend">
+          <span class="key"><span class="sw rad"></span>Rennrad draußen</span>
+          <span class="key"><span class="sw indoor"></span>Indoor (Zwift, Spinning)</span>
+          <span class="key"><span class="sw kraft"></span>Kraft</span>
+          <span class="key"><span class="sw other"></span>Laufen / Gehen</span>
+        </div>
+        <div class="chart" id="volChart"><p class="empty">Wird geladen …</p></div>
+        <div class="table-wrap" id="volTableWrap" hidden></div>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-rad-vo2" aria-label="VO2max im Detail" hidden>
+      <section class="card" id="vo2" aria-labelledby="vo2Title">
+        <div class="card-head"><h2 id="vo2Title">Schätzung</h2><span class="hint" id="vo2Hint">aus Indoor-Fahrten mit Watt und Puls</span></div>
+        <div class="vo2-grid">
+          <div class="vo2-main" aria-live="polite">
+            <div class="vo2-value" id="vo2Value"><span class="vo2-num skeleton">00</span><span class="vo2-unit">ml/kg/min</span></div>
+            <p class="vo2-sub" id="vo2Sub">Wird berechnet …</p>
+            <p class="vo2-note" id="vo2Basis"></p>
+            <p class="vo2-note" id="vo2Tip"></p>
+          </div>
+          <div class="vo2-scale">
+            <div class="gauge" id="vo2Gauge"></div>
+            <div class="legend" id="vo2Legend"></div>
+            <p class="small muted">Einordnung für Männer von 20 bis 29 Jahren nach den Perzentilen des Cooper Institute. Der Wert gilt pro kg Körpergewicht, viel Muskelmasse drückt ihn also.</p>
+          </div>
+        </div>
+        <div class="table-wrap"><table id="vo2Table"><tbody><tr><td class="muted">Wird geladen …</td></tr></tbody></table></div>
+        <p class="small muted" id="vo2More" hidden></p>
+        <details class="method">
+          <summary>So wird gerechnet</summary>
+          <ul>
+            <li><b>Normale Fahrt:</b> Ø Watt und Ø Puls ab Minute 5, höchstens 10 Minuten lang. Der Puls steigt ungefähr linear mit dem Sauerstoffverbrauch, bei Männern von rund 61 Schlägen aus. Bis zur maximalen Herzfrequenz verlängert ergibt das die VO2max (Prinzip des Åstrand-Ryhming-Tests). Sauerstoffbedarf bei der gefahrenen Leistung nach ACSM: 10,8 × Watt/kg + 7. Grob, Spanne etwa ±12 %. Am besten passt eine gleichmäßige Fahrt mit Puls zwischen 125 und 170.</li>
+            <li><b>Maximaltest</b> (z. B. der Ramp Test in Zwift): Erreicht der Puls 90 % der HFmax und war die Belastung mehrere Minuten hart, zählt die beste Minute als maximale Leistung. VO2max = 10,8 × Watt/kg + 7. Deutlich genauer, Spanne etwa ±7 %.</li>
+            <li><b>HFmax</b> ist mit 195 angenommen (Formeln für 20 Jahre: 194 bis 200). Liegt ein gemessener Puls höher, gilt der. Das Gewicht kommt aus Strava.</li>
+            <li>Gezeigt wird der neueste Maximaltest, sonst der Median der letzten drei normalen Fahrten. Es zählen nur Fahrten mit Leistungsmesser (Kickr) und Puls.</li>
+          </ul>
+        </details>
+      </section>
+      <section class="card" id="vo2Trend" aria-labelledby="vo2TrendTitle">
+        <div class="card-head"><h2 id="vo2TrendTitle">Verlauf</h2><span class="hint" id="vo2TrendHint">letzte 12 Wochen</span></div>
+        <div class="gstats" id="vo2TrendSum" aria-live="polite" hidden></div>
+        <div class="chart" id="vo2TrendChart"><p class="empty">Wird geladen …</p></div>
+        <div class="legend" id="vo2TrendLegend">
+          <span class="key"><span class="sw dot"></span>Ramp Test</span>
+          <span class="key"><span class="sw ring"></span>Ramp Test Lite (Wert ist ein Mindestwert)</span>
+          <span class="key"><span class="sw est"></span>Schätzung aus normaler Fahrt</span>
+          <span class="key"><span class="sw line est"></span>Median der letzten 3 Schätzungen</span>
+          <span class="key"><span class="sw line zgoal"></span>Ziel</span>
+        </div>
+        <p class="small muted" id="vo2TrendNote"></p>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-rad-draussen" aria-label="Draußen" hidden>
+      <section class="card" aria-labelledby="speedTitle">
+        <div class="card-head"><h2 id="speedTitle">Tempo draußen</h2><span class="hint">Bewegungszeit, Ausfahrten über 5 km mit GPS</span></div>
+        <div class="legend">
+          <span class="key"><span class="sw dot"></span>flach</span>
+          <span class="key"><span class="sw ring"></span>hügelig (ab 5 hm pro km)</span>
+          <span class="key"><span class="sw line"></span>Schnitt der letzten 5 Ausfahrten</span>
+        </div>
+        <div class="chart" id="speedChart"><p class="empty">Wird geladen …</p></div>
+      </section>
+      <section class="card" aria-labelledby="ladderTitle">
+        <div class="card-head"><h2 id="ladderTitle">Ausdauer-Leiter</h2><span class="hint">60 → 70 → 80 → 100 km draußen</span></div>
+        <div class="ladder" id="ladder"><p class="empty">Wird geladen …</p></div>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-rad-daten" aria-label="Datenqualität" hidden>
+      <section class="card" aria-labelledby="qualTitle">
+        <div class="card-head"><h2 id="qualTitle">Hinweise</h2><span class="hint">doppelte, manuelle und nicht gestoppte Aufzeichnungen</span></div>
+        <ul class="qual" id="qual"><li class="muted">Wird geladen …</li></ul>
+      </section>
+      <div class="foot">
+        <p>Strava kommt über die Strava-Integration in Home Assistant: beim Öffnen, alle 5 Minuten, solange die Seite offen ist, und sofort über „Aktualisieren“. Ausgewertete Fahrten merkt sich dieser Browser, damit die Seite beim nächsten Öffnen schneller lädt. Doppelte Einträge und manuelle Einträge, die sich mit einer GPS-Fahrt überschneiden, zählen nicht mit.</p>
+        <p>Watt, NP, Leistungskurve, EF und VO2max kommen nur aus Fahrten mit Leistungsmesser (Kickr). Watt bei Ausfahrten draußen schätzt Strava nur und sie fließen hier nicht ein.</p>
+        <p>Krafteinheiten kommen ebenfalls aus Strava, Ernährung aus der Datei <span class="mono">yazio-tage.json</span> und Schlaf aus <span class="mono">schlaf-tage.json</span> aus dem Ordner <span class="mono">ioniq_app</span> in der Konfiguration von Home Assistant.</p>
+      </div>
+    </section>
+
+    <!-- ===================== LAUFEN ===================== -->
+    <section class="page" id="p-laufen" aria-label="Laufen" hidden>
+      <div class="sec"><span>Diese Woche</span><span class="aside" id="laufRange"></span></div>
+      <div class="tiles" id="laufTiles">
+        <div class="tile hero"><span class="label">Laufstrecke</span><span class="value skeleton">0,0 km</span><span class="sub skeleton">draußen 0,0 km</span></div>
+        <div class="tile"><span class="label">Trainingslast</span><span class="value skeleton">000</span><span class="sub skeleton">TSS</span></div>
+        <div class="tile"><span class="label">Pace</span><span class="value skeleton">0:00</span><span class="sub skeleton">letzter Lauf</span></div>
+        <div class="tile"><span class="label">Bester Kilometer</span><span class="value skeleton">0:00</span><span class="sub skeleton">am 00.00.</span></div>
+        <div class="tile"><span class="label">VO2max</span><span class="value skeleton">≈ 00</span><span class="sub skeleton">Spanne</span></div>
+      </div>
+
+      <div class="sec"><span>Letzte Läufe</span></div>
+      <div class="group" id="laufLast">
+        <div class="row"><span class="row-text"><span class="row-t skeleton">Läufe werden geladen</span><span class="row-s skeleton">Strava</span></span></div>
+      </div>
+
+      <div class="sec"><span>Auswertungen</span></div>
+      <nav class="group" aria-label="Auswertungen Laufen">
+        <a class="row" href="#laufen-vo2"><span class="w-ico run"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-gauge"></use></svg></span><span class="row-text"><span class="row-t">VO2max im Detail</span><span class="row-s" id="sumLVo2">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+        <a class="row" href="#laufen-zonen"><span class="w-ico run"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-target"></use></svg></span><span class="row-text"><span class="row-t">Zonen &amp; Intensität</span><span class="row-s" id="sumLZonen">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+        <a class="row" href="#laufen-zeiten"><span class="w-ico run"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-bolt"></use></svg></span><span class="row-text"><span class="row-t">Bestzeiten</span><span class="row-s" id="sumLZeiten">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+        <a class="row" href="#laufen-umfang"><span class="w-ico run"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-clock"></use></svg></span><span class="row-text"><span class="row-t">Laufkilometer</span><span class="row-s" id="sumLUmfang">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+        <a class="row" href="#laufen-draussen"><span class="w-ico run"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-map"></use></svg></span><span class="row-text"><span class="row-t">Draußen</span><span class="row-s" id="sumLDraussen">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+        <a class="row" href="#laufen-laeufe"><span class="w-ico run"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-list"></use></svg></span><span class="row-text"><span class="row-t">Alle Läufe</span><span class="row-s" id="sumLLaeufe">&nbsp;</span></span><svg class="chev ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chev"></use></svg></a>
+      </nav>
+    </section>
+
+    <section class="page sub" id="p-laufen-lauf" aria-label="Lauf im Detail" hidden>
+      <section class="card" aria-labelledby="runTitle">
+        <h2 id="runTitle" class="sr">Lauf im Detail</h2>
+        <label class="pick" for="runSel"><span class="sr">Lauf auswählen</span><select id="runSel" hidden></select></label>
+        <div id="runBody"><p class="empty">Wird geladen …</p></div>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-laufen-zonen" aria-label="Zonen und Intensität beim Laufen" hidden>
+      <section class="card" aria-labelledby="rZoneTitle">
+        <div class="card-head"><h2 id="rZoneTitle">Zeit in Pulszonen</h2><span class="hint" id="rZoneHint"></span></div>
+        <div id="rZone"><p class="empty">Wird geladen …</p></div>
+        <details class="method">
+          <summary>So wird gerechnet</summary>
+          <ul>
+            <li><b>Zonen:</b> dieselben Pulszonen wie auf dem Rad (Rad → Meine Zonen). Beim Laufen liegt der Puls bei gleicher Anstrengung meist etwas höher, die Zonen sind hier also eher streng.</li>
+            <li><b>Zeit in Zonen:</b> aus dem Pulsverlauf jedes Laufs, Laufband zählt mit. Läufe ohne Puls fehlen. „Diese Woche“ ab Montag, „Letzte 4 Wochen“ mit den drei Wochen davor.</li>
+            <li><b>Trainingslast:</b> aus dem Puls, gerechnet wie bei Ausfahrten ohne Watt. 1 Stunde am Schwellenpuls ergibt 100. Ohne Puls geschätzt aus der Dauer, im Gehtempo mit weniger.</li>
+            <li>Fitness, Form und Wochenziele unter Rad und Heute rechnen weiter nur mit Radeinheiten.</li>
+          </ul>
+        </details>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-laufen-vo2" aria-label="VO2max beim Laufen" hidden>
+      <section class="card" id="runVo2" aria-labelledby="rVo2Title">
+        <div class="card-head"><h2 id="rVo2Title">Schätzung</h2><span class="hint">aus Pace und Puls</span></div>
+        <div class="vo2-grid">
+          <div class="vo2-main" aria-live="polite">
+            <div class="vo2-value" id="rVo2Value"><span class="vo2-num skeleton">00</span><span class="vo2-unit">ml/kg/min</span></div>
+            <p class="vo2-sub" id="rVo2Sub">Wird berechnet …</p>
+            <p class="vo2-note" id="rVo2Basis"></p>
+            <p class="vo2-note" id="rVo2Cross"></p>
+          </div>
+          <div class="vo2-scale">
+            <div class="gauge" id="rVo2Gauge"></div>
+            <div class="legend" id="rVo2Legend"></div>
+            <p class="small muted">Einordnung für Männer von 20 bis 29 Jahren nach den Perzentilen des Cooper Institute.</p>
+          </div>
+        </div>
+        <div class="table-wrap"><table id="rVo2Table"><tbody><tr><td class="muted">Wird geladen …</td></tr></tbody></table></div>
+        <details class="method">
+          <summary>So wird gerechnet</summary>
+          <ul>
+            <li><b>Sauerstoffbedarf</b> bei deinem Tempo nach ACSM fürs Laufen auf flacher Strecke: 0,2 × Meter pro Minute + 3,5. Steigung zählt nicht mit.</li>
+            <li><b>Hochgerechnet</b> mit dem Puls bis zur HFmax, dieselbe Gerade wie bei normalen Radfahrten (Puls 61 bei VO2 = 0). Gewertet wird ab Minute 4, höchstens 20 Minuten, angezeigt der Median der letzten drei passenden Läufe.</li>
+            <li><b>Genauigkeit</b> etwa ±12 %. Am meisten verschieben die Annahme zur HFmax, der Puls vom Handgelenk und dein Laufstil den Wert. 10 Schläge mehr HFmax ergeben rund 3 Punkte mehr.</li>
+            <li><b>Rad und Laufen</b> sind nicht eins zu eins vergleichbar. Beim Laufen arbeitet mehr Muskelmasse, die VO2max liegt dort oft 5 bis 10 % höher. Das Ziel auf Heute rechnet weiter mit dem Ramp Test.</li>
+            <li><b>Passende Läufe:</b> draußen mit GPS und Puls, mindestens 9 Minuten, schneller als 8:00 min/km und ohne Gehpausen.</li>
+          </ul>
+        </details>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-laufen-zeiten" aria-label="Bestzeiten" hidden>
+      <section class="card" aria-labelledby="rBestTitle">
+        <div class="card-head"><h2 id="rBestTitle">Bestzeiten</h2><span class="hint" id="rBestHint"></span></div>
+        <div class="table-wrap"><table id="rBestTable"><tbody><tr><td class="muted">Wird geladen …</td></tr></tbody></table></div>
+        <p class="small muted" id="rBestNote"></p>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-laufen-umfang" aria-label="Laufkilometer" hidden>
+      <section class="card" aria-labelledby="rVolTitle">
+        <div class="card-head"><h2 id="rVolTitle">Kilometer pro Woche</h2><button type="button" id="runVolTableBtn" aria-pressed="false">Als Tabelle</button></div>
+        <div class="legend">
+          <span class="key"><span class="sw run"></span>draußen</span>
+          <span class="key"><span class="sw runband"></span>Laufband</span>
+        </div>
+        <div class="chart" id="runVolChart"><p class="empty">Wird geladen …</p></div>
+        <div class="table-wrap" id="runVolTableWrap" hidden></div>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-laufen-draussen" aria-label="Laufen draußen" hidden>
+      <section class="card" aria-labelledby="rPaceTitle">
+        <div class="card-head"><h2 id="rPaceTitle">Pace draußen</h2><span class="hint">oben ist schneller</span></div>
+        <div class="legend">
+          <span class="key"><span class="sw dot run"></span>Lauf mit GPS</span>
+          <span class="key"><span class="sw line"></span>Schnitt der letzten 5 Läufe</span>
+        </div>
+        <div class="chart" id="runPaceChart"><p class="empty">Wird geladen …</p></div>
+      </section>
+      <section class="card" aria-labelledby="rLadderTitle">
+        <div class="card-head"><h2 id="rLadderTitle">Distanz-Leiter</h2><span class="hint">3 → 5 → 7 → 10 km draußen</span></div>
+        <div class="ladder" id="runLadder"><p class="empty">Wird geladen …</p></div>
+      </section>
+    </section>
+
+    <section class="page sub" id="p-laufen-laeufe" aria-label="Alle Läufe" hidden>
+      <section class="card" aria-labelledby="runsTitle">
+        <div class="card-head"><h2 id="runsTitle">Läufe</h2><span class="hint">Zeile antippen für die Details</span></div>
+        <div class="table-wrap"><table id="runTable"><tbody><tr><td class="muted">Wird geladen …</td></tr></tbody></table></div>
+        <p class="small muted">TSS: <b>HF</b> aus dem Puls, <b>≈</b> geschätzt aus der Dauer.</p>
+      </section>
+    </section>
+
+    <!-- ===================== KRAFT ===================== -->
+    <section class="page" id="p-kraft" aria-label="Kraft" hidden>
+      <section class="card" aria-labelledby="kWeekTitle">
+        <div class="w-head">
+          <span class="w-ico kraft"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-dumbbell"></use></svg></span>
+          <h2 id="kWeekTitle" class="w-name">Diese Woche</h2>
+          <span class="small muted" id="kWeekHint"></span>
+        </div>
+        <div class="k-hero">
+          <svg class="ring-svg" id="kRing" viewBox="0 0 132 132" role="img" aria-label="Krafteinheiten diese Woche"></svg>
+          <div style="display:grid;gap:6px;min-width:0">
+            <div class="k-big" id="kBig"><span class="skeleton">0</span><small>von 2</small></div>
+            <p class="w-sub" id="kBigSub">Wird geladen …</p>
+          </div>
+        </div>
+        <div class="k-facts" id="kFacts">
+          <div><span class="k">Zeit</span><span class="v skeleton">0:00 h</span></div>
+          <div><span class="k">Ø der Vorwochen</span><span class="v skeleton">0,0</span></div>
+          <div><span class="k">Zuletzt</span><span class="v skeleton">00.00.</span></div>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="kCalTitle">
+        <div class="card-head"><h2 id="kCalTitle">Trainingskalender</h2><span class="hint">letzte 12 Wochen</span></div>
+        <div class="cal-wrap"><div class="cal" id="kCal"><p class="empty">Wird geladen …</p></div></div>
+        <div class="legend">
+          <span class="key"><span class="sw kraft"></span>Kraft</span>
+          <span class="key"><span class="sw dot"></span>Rad draußen</span>
+          <span class="key"><span class="sw dot" style="background:var(--indoor)"></span>Indoor</span>
+          <span class="key"><span class="sw dot" style="background:var(--other)"></span>Laufen / Gehen</span>
+          <span class="key"><span class="sw rest"></span>Ruhetag</span>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="kWeeksTitle">
+        <div class="card-head"><h2 id="kWeeksTitle">Einheiten pro Woche</h2><span class="hint">ab 20 Minuten, gestrichelt dein Ziel</span></div>
+        <div class="chart" id="kWeeks"><p class="empty">Wird geladen …</p></div>
+      </section>
+
+      <div class="sec"><span>Letzte Einheiten</span><span class="aside" id="kListHint"></span></div>
+      <div class="group k-list" id="kList">
+        <div class="row"><span class="row-text"><span class="row-t skeleton">Einheiten werden geladen</span><span class="row-s skeleton">Strava</span></span></div>
+      </div>
+
+      <section class="card" id="kExCard" aria-labelledby="kExTitle">
+        <div class="card-head"><h2 id="kExTitle">Übungen &amp; Sätze</h2><span class="hint" id="kExHint"></span></div>
+        <div id="kEx" style="display:grid;gap:14px"><p class="empty">Wird geladen …</p></div>
+      </section>
+    </section>
+
+    <!-- ===================== ERNÄHRUNG ===================== -->
+    <section class="page" id="p-essen" aria-label="Ernährung" hidden>
+      <div class="days" id="fDays" role="group" aria-label="Tag wählen"></div>
+
+      <section class="card" id="fDayCard" aria-labelledby="fDayTitle">
+        <div class="w-head">
+          <span class="w-ico food"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-food"></use></svg></span>
+          <h2 id="fDayTitle" class="w-name">Heute</h2>
+          <span class="small muted" id="fDayHint"></span>
+        </div>
+        <div id="fDay" style="display:grid;gap:16px"><p class="empty">Wird geladen …</p></div>
+      </section>
+
+      <div class="sec" id="fMealsSec" hidden><span>Mahlzeiten</span><span class="aside" id="fMealsHint"></span></div>
+      <div class="group meals" id="fMeals" hidden></div>
+
+      <section class="card" id="fTrendCard" aria-labelledby="fTrendTitle" hidden>
+        <div class="card-head"><h2 id="fTrendTitle">Kalorien pro Tag</h2><span class="hint" id="fTrendHint"></span></div>
+        <div class="legend">
+          <span class="key"><span class="sw protein"></span>Protein</span>
+          <span class="key"><span class="sw carbs"></span>Kohlenhydrate</span>
+          <span class="key"><span class="sw fat"></span>Fett</span>
+          <span class="key"><span class="sw line goal"></span>Ziel</span>
+        </div>
+        <div class="chart" id="fKcal"></div>
+      </section>
+
+      <section class="card" id="fProtCard" aria-labelledby="fProtTitle" hidden>
+        <div class="card-head"><h2 id="fProtTitle">Protein</h2><span class="hint" id="fProtHint"></span></div>
+        <div class="kpis" id="fProtKpis"></div>
+        <div class="chart sm" id="fProt"></div>
+      </section>
+
+      <section class="card" id="fSetup" aria-labelledby="fSetupTitle">
+        <div class="w-head">
+          <span class="w-ico food"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-drop"></use></svg></span>
+          <h2 id="fSetupTitle" class="w-name">Yazio verbinden</h2>
+        </div>
+        <p class="note" id="fSetupStatus">Suche nach deinen Yazio-Daten …</p>
+        <ol class="steps">
+          <li>Die Datei <span class="mono">yazio-tage.json</span> gehört in den Ordner <span class="mono">ioniq_app</span> in der Konfiguration von Home Assistant.</li>
+          <li>Am einfachsten kopiert sie ein Zeitplan auf dem Server dorthin, sobald der Yazio-Export gelaufen ist.</li>
+          <li>Danach siehst du hier Kalorien, Makros und Mahlzeiten pro Tag, und auf „Heute“ den aktuellen Stand.</li>
+        </ol>
+        <div><button type="button" class="btn-tonal" id="fRetry">Erneut suchen</button></div>
+      </section>
+      <p class="foot" id="fSource"></p>
+    </section>
+
+    <!-- ===================== SCHLAF ===================== -->
+    <section class="page" id="p-schlaf" aria-label="Schlaf" hidden>
+      <div class="days" id="slDays" role="group" aria-label="Nacht wählen" hidden></div>
+
+      <section class="card" id="slHero" aria-labelledby="slHeroTitle" hidden>
+        <div class="w-head">
+          <span class="w-ico sleep"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-moon"></use></svg></span>
+          <h2 id="slHeroTitle" class="w-name">Letzte Nacht</h2>
+          <span class="small muted" id="slHeroHint"></span>
+        </div>
+        <div id="slHeroBody" style="display:grid;gap:16px"></div>
+        <div class="trace" id="slHypnoWrap"><div class="trace-head"><h3>Schlafphasen</h3><span class="small muted" id="slHypnoHint"></span></div><div class="chart sm" id="slHypno"></div></div>
+      </section>
+
+      <section class="card" id="slRec" aria-labelledby="slRecTitle" hidden>
+        <div class="card-head"><h2 id="slRecTitle">Erholung heute</h2><span class="hint">Ruhepuls und HRV</span></div>
+        <div class="form-sum" id="slRecBody"></div>
+        <div class="trace" id="slRhrWrap"><div class="trace-head"><h3>Ruhepuls</h3><span class="small muted">letzte 14 Tage, bpm</span></div><div class="chart sm" id="slRhr"></div></div>
+        <div class="trace" id="slHrvWrap"><div class="trace-head"><h3>HRV</h3><span class="small muted">letzte 14 Tage, ms</span></div><div class="chart sm" id="slHrv"></div></div>
+      </section>
+
+      <section class="card" id="slTrend" aria-labelledby="slTrendTitle" hidden>
+        <div class="card-head"><h2 id="slTrendTitle">Schlafdauer</h2><button type="button" id="slTableBtn" aria-pressed="false">Als Tabelle</button></div>
+        <div class="kpis" id="slKpis"></div>
+        <div class="legend" id="slLegend">
+          <span class="key"><span class="sw s-deep"></span>Tief</span>
+          <span class="key"><span class="sw s-light"></span>Leicht</span>
+          <span class="key"><span class="sw s-rem"></span>REM</span>
+          <span class="key"><span class="sw s-wake"></span>Wach</span>
+          <span class="key"><span class="sw line goal"></span>Ziel 8 h</span>
+        </div>
+        <div class="chart" id="slChart"></div>
+        <div class="table-wrap" id="slTableWrap" hidden></div>
+      </section>
+
+      <section class="card" id="slTimes" aria-labelledby="slTimesTitle" hidden>
+        <div class="card-head"><h2 id="slTimesTitle">Schlafenszeiten</h2><span class="hint" id="slTimesHint"></span></div>
+        <div class="chart" id="slTimesChart"></div>
+        <p class="small muted" id="slTimesNote"></p>
+        <details class="method">
+          <summary>So wird gerechnet</summary>
+          <ul>
+            <li><b>Schlafdauer</b> ist die Zeit im Schlaf ohne Wachphasen, so wie Google Health sie für das Fitbit Air ausgibt. Nickerchen zählen nicht mit. <b>Effizienz</b> ist Schlaf geteilt durch Zeit im Bett.</li>
+            <li><b>Ziel</b> sind 8 Stunden, die Voreinstellung in Google Health. „Erreicht“ zählt ab 15 Minuten darunter.</li>
+            <li><b>Schlafenszeiten:</b> Schnitt und Schwankung über die letzten 7 Nächte. Kräftige Balken haben das Ziel erreicht, blasse nicht. Unter ± 30 Minuten gilt der Rhythmus als regelmäßig.</li>
+            <li><b>Erholung</b> ist eine Faustregel, keine Diagnose: „eher locker“, wenn du unter 6,5 Stunden geschlafen hast, die HRV mehr als 10 % unter dem Schnitt der 7 Tage davor liegt oder der Ruhepuls mindestens 4 Schläge darüber. „Gut erholt“ ab 7 Stunden Schlaf ohne diese Zeichen.</li>
+          </ul>
+        </details>
+      </section>
+
+      <section class="card" id="slSetup" aria-labelledby="slSetupTitle">
+        <div class="w-head">
+          <span class="w-ico sleep"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-moon"></use></svg></span>
+          <h2 id="slSetupTitle" class="w-name">Schlaf verbinden</h2>
+        </div>
+        <p class="note" id="slSetupStatus">Suche nach deinen Schlafdaten …</p>
+        <ol class="steps">
+          <li>Die Datei <span class="mono">schlaf-tage.json</span> gehört in den Ordner <span class="mono">ioniq_app</span> in der Konfiguration von Home Assistant.</li>
+          <li>Am einfachsten kopiert sie derselbe Zeitplan wie bei Yazio.</li>
+          <li>Danach siehst du hier Dauer, Phasen, Schlafenszeiten und Erholung, und auf „Heute“ die letzte Nacht.</li>
+        </ol>
+        <div><button type="button" class="btn-tonal" id="slRetry">Erneut suchen</button></div>
+      </section>
+      <p class="foot" id="slSource"></p>
+    </section>
+  </main>
+</div>
+
+<nav class="tabbar" id="tabbar" aria-label="Bereiche">
+  <a class="tab" href="#heute" data-tab="heute" aria-current="page"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-home"></use></svg><span>Heute</span></a>
+  <a class="tab" href="#rad" data-tab="rad"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-bike"></use></svg><span>Rad</span></a>
+  <a class="tab" href="#laufen" data-tab="laufen"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-run"></use></svg><span>Laufen</span></a>
+  <a class="tab" href="#kraft" data-tab="kraft"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-dumbbell"></use></svg><span>Kraft</span></a>
+  <a class="tab" href="#essen" data-tab="essen"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-food"></use></svg><span>Ernährung</span></a>
+  <a class="tab" href="#schlaf" data-tab="schlaf"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-moon"></use></svg><span>Schlaf</span></a>
+</nav>
+
+<div class="tip" id="tip" role="tooltip" hidden></div>
+<script src="/ioniq/static/training-bridge.js?v=1.9.0"></script>
+</body>
+</html>

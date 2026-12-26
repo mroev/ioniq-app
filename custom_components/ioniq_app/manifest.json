@@ -7,7 +7,8 @@
     "intent",
     "mobile_app",
     "kia_uvo",
-    "pleos_vehicle_data"
+    "pleos_vehicle_data",
+    "ha_strava"
   ],
   "codeowners": [],
   "config_flow": true,
@@ -22,5 +23,5 @@
   "issue_tracker": "https://github.com/mroev/ioniq-app/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "1.8.0"
+  "version": "1.9.0"
 }
